@@ -554,6 +554,9 @@ it('encodes any valid government ID and matches eligible Inventory without requi
     $target = $model::create(['name' => 'PhilHealth membership']);
     $nationalId = GovernmentId::create(['name' => 'Philippine Identification System (PhilSys National ID)']);
     $permit = GovernmentId::create(['name' => 'Business Permit']);
+    $sss = GovernmentId::create(['name' => 'MySSS Card', 'category' => 'Sector-Specific ID']);
+    $tin = GovernmentId::create(['name' => 'TIN ID', 'category' => 'Tax ID']);
+    $driver = GovernmentId::create(['name' => 'Driver License', 'category' => 'Driving Credential']);
     $birth = Document::create(['name' => 'Birth Certificate']);
     $editor = User::factory()->create(['role' => 'researcher']);
 
@@ -572,6 +575,17 @@ it('encodes any valid government ID and matches eligible Inventory without requi
         $resident, $target instanceof GovernmentId ? [$target->id] : [],
         $target instanceof Document ? [$target->id] : [],
     );
+    $pending = journeyPending($build())[0];
+    $names = array_column($pending['suggestions'], 'name');
+    expect($names)->toContain($birth->name, $nationalId->name, $sss->name, $tin->name, $driver->name)
+        ->not->toContain($permit->name, $target->name);
+    $choice = collect($pending['suggestions'])->first(fn ($option) => $option['type'] === 'government_id' && $option['id'] === $tin->id);
+    $selected = app(RoadmapPlanner::class)->build(
+        User::factory()->create(), $target instanceof GovernmentId ? [$target->id] : [],
+        $target instanceof Document ? [$target->id] : [],
+        journeyChoose($pending, $choice),
+    );
+    expect(array_column($selected['steps'], 'name'))->toContain($tin->name, $target->name);
     $resident->ownedGovernmentIds()->attach($permit);
     expect(journeyPending($build()))->toHaveCount(1);
 

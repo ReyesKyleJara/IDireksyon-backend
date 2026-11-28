@@ -44,6 +44,16 @@ class JourneyRequirements
         ], true) || in_array(mb_strtolower(trim($acronym ?? '')), ['philsys', 'umid'], true);
     }
 
+    /** Catalog categories used for government-issued ID and credential choices. */
+    public static function isSuggestedIdentityCredential(string $name, ?string $acronym, ?string $category): bool
+    {
+        return self::isIdentityCredential($name, $acronym)
+            || in_array(mb_strtolower(trim($category ?? '')), [
+                'identity id', 'sector-specific id', 'driving credential',
+                'travel document', 'professional credential', 'tax id',
+            ], true);
+    }
+
     public static function suggestible(array $record): bool
     {
         return $record['guidance_mode'] === 'guided'
@@ -114,7 +124,7 @@ class JourneyRequirements
                         continue;
                     }
                     foreach ($owned as $candidate => $_) {
-                        if ($candidate === $owner || isset($items[$candidate]) || ! ($catalog[$candidate]['_identity_credential'] ?? false)) {
+                        if ($candidate === $owner || isset($items[$candidate]) || ! ($catalog[$candidate]['_identity_option'] ?? false)) {
                             continue;
                         }
                         $way['owned'][] = $candidate;
@@ -125,6 +135,20 @@ class JourneyRequirements
                         break;
                     }
                     break;
+                }
+                if ($way['required_count'] === 1 && collect($items)->contains(fn ($item) => $item['type'] === GovernmentIdRequirementItem::ANY_VALID_ID)) {
+                    foreach ($catalog as $candidate => $record) {
+                        if ($candidate === $owner || ! ($record['_identity_option'] ?? false) || ! self::suggestible($record)) {
+                            continue;
+                        }
+                        $items[$candidate] = [
+                            'id' => $candidate,
+                            'type' => 'government_id',
+                            'government_id_id' => $record['id'],
+                            'name' => $record['name'],
+                        ];
+                    }
+                    $way['items_by_key'] = $items;
                 }
                 $way['verifiable'] = $way['qualification_type'] === 'none';
                 $way['confirmable'] = self::confirmable($way);
