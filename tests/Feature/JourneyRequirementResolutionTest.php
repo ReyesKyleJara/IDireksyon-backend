@@ -579,6 +579,7 @@ it('encodes any valid government ID and matches eligible Inventory without requi
     $names = array_column($pending['suggestions'], 'name');
     expect($names)->toContain($birth->name, $nationalId->name, $sss->name, $tin->name, $driver->name)
         ->not->toContain($permit->name, $target->name);
+    expect($names[0])->toBe($birth->name);
     $choice = collect($pending['suggestions'])->first(fn ($option) => $option['type'] === 'government_id' && $option['id'] === $tin->id);
     $selected = app(RoadmapPlanner::class)->build(
         User::factory()->create(), $target instanceof GovernmentId ? [$target->id] : [],

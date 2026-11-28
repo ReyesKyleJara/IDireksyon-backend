@@ -851,7 +851,9 @@ class RoadmapPlanner
     {
         // Never invent an exchange rate to compare unlike currencies.
         $currencies = array_unique(array_filter(array_map(fn ($option) => $option['known_cost']['currency'] ?? null, $options)));
-        $rank = fn ($option) => [! $option['researched'], ...$this->practicalRank($option), $option['estimated_days'] ?? PHP_INT_MAX,
+        $rank = fn ($option) => [! $option['already_owned'], ...$this->practicalRank($option),
+            ! ($option['type'] === 'document' && in_array(mb_strtolower($option['name']), ['psa birth certificate', 'birth certificate'], true)),
+            ! $option['researched'], $option['estimated_days'] ?? PHP_INT_MAX,
             ...(count($currencies) <= 1 ? [$option['known_cost'] === null, $option['known_cost']['max'] ?? 0] : []),
             ! $option['acquisition_flow_complete'], $option['name'], $option['type'], $option['id'], $option['way_id']];
         usort($options, fn ($a, $b) => $rank($a) <=> $rank($b));
