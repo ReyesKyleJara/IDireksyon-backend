@@ -246,6 +246,14 @@ Route::prefix('admin')
         })->whereNumber('document');
         Route::resource('documents', DocumentController::class);
 
+        foreach (['documents' => \App\Models\Document::class, 'government-ids' => \App\Models\GovernmentId::class] as $resource => $model) {
+            Route::delete($resource.'/{entry}/remove', function (\Illuminate\Http\Request $request, int $entry) use ($resource, $model) {
+                $message = app(\App\Services\CatalogRecordDeletion::class)->delete($model::findOrFail($entry), $request->user());
+
+                return redirect()->route('admin.'.$resource.'.index')->with('success', $message);
+            })->whereNumber('entry')->name($resource.'.remove');
+        }
+
         // Permanent catalog deletion: the warning modal reads this first.
         Route::get('government-ids/{governmentId}/delete-impact', [GovernmentIdController::class, 'deleteImpact'])->name('government-ids.delete-impact');
         Route::get('documents/{document}/delete-impact', [DocumentController::class, 'deleteImpact'])->name('documents.delete-impact');

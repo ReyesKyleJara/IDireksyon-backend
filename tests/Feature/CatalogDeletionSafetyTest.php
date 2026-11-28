@@ -196,7 +196,7 @@ it('rechecks resident references added after an eligible preview even with a cur
     $this->from(safetyRoute($record, 'show'))->delete(safetyRoute($record, 'destroy'), ['_catalog_revision' => $revision])
         ->assertRedirect(safetyRoute($record, 'show'))->assertSessionHasErrors('catalog_deletion');
     $this->get(safetyRoute($record, 'show'))->assertOk()->assertSee(CatalogRecordDeletion::BLOCKED_MESSAGE)
-        ->assertSee(':disabled="impact?.can_delete !== true"', false);
+        ->assertSee('it will be hidden from residents and kept in the CMS');
     expect(safetySnapshot())->toBe($before);
 })->with([[GovernmentId::class, 'ownedGovernmentIds'], [Document::class, 'ownedDocuments']]);
 

@@ -63,21 +63,19 @@ it('offers Delete only to super admins', function (string $role, bool $sees) {
     foreach (['/admin/offices', "/admin/offices/{$office->id}/edit"] as $page) {
         $response = $this->get($page)->assertOk();
         $sees
-            ? $response->assertSee('Delete permanently')->assertSee(route('admin.offices.destroy', $office), false)
-            : $response->assertDontSee('Delete permanently');
+            ? $response->assertSee('Delete')->assertSee(route('admin.offices.destroy', $office), false)
+            : $response->assertDontSee('Delete');
     }
 })->with([
     'super admin' => ['super_admin', true],
-    'researcher' => ['researcher', false],
+    'researcher' => ['researcher', true],
 ]);
 
-it('refuses deletion by anyone who is not a super admin', function () {
+it('lets researchers delete an office', function () {
     $office = deletableOffice();
     $this->actingAs(User::factory()->create(['role' => 'researcher']));
-
-    $this->delete(route('admin.offices.destroy', $office))->assertForbidden();
-
-    expect(Office::find($office->id))->not->toBeNull();
+    $this->delete(route('admin.offices.destroy', $office))->assertSessionHasNoErrors();
+    $this->assertModelMissing($office);
 });
 
 it('refuses guests', function () {
@@ -105,9 +103,9 @@ it('deletes a linked office and clears only its catalog references', function (s
 
     foreach (['/admin/offices', "/admin/offices/{$office->id}/edit"] as $page) {
         $this->get($page)->assertOk()
-            ->assertSee('remove the office from 1 ID or document')
+            ->assertSee('removes the office from linked IDs and documents')
             ->assertSee('Cancel')
-            ->assertSee('Delete permanently');
+            ->assertSee('Delete');
     }
 
     $this->delete(route('admin.offices.destroy', $office))
@@ -120,20 +118,18 @@ it('deletes a linked office and clears only its catalog references', function (s
         ->and($record->fresh()->research_metadata['special_cases'][0]['office_ids'])->toBe([]);
 })->with(['ID' => 'id', 'document' => 'document']);
 
-it('keeps an office named in agency verification history', function () {
+it('removes links while keeping an office named in agency verification history', function () {
     $office = deletableOffice();
     officeVerificationRow($office);
-    $this->actingAs(superAdmin());
+    $record = GovernmentId::create(['name' => 'Linked ID']);
+    $record->offices()->attach($office);
+    $this->actingAs(User::factory()->create(['role' => 'researcher']));
 
-    $this->get("/admin/offices/{$office->id}/edit")
-        ->assertSee('Kept because it is part of agency verification history.')
-        ->assertDontSee('Delete permanently');
-
-    $this->delete(route('admin.offices.destroy', $office))
-        ->assertSessionHasErrors(['office_deletion' => OfficeDeletion::VERIFICATION_MESSAGE]);
-
-    expect(Office::find($office->id))->not->toBeNull()
+    $this->delete(route('admin.offices.destroy', $office))->assertSessionHasNoErrors();
+    $this->assertModelExists($office);
+    expect($record->offices()->count())->toBe(0)
         ->and(DB::table('catalog_agency_verifications')->where('office_id', $office->id)->exists())->toBeTrue();
+    $this->getJson('/api/offices')->assertJsonMissing(['name' => $office->name]);
 });
 
 it('stops showing a deleted office to residents', function () {

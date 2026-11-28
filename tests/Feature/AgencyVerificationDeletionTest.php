@@ -42,6 +42,18 @@ it('blocks deleting a record with any verification history', function (Closure $
     'revoked' => [fn ($record) => avService()->revoke(avSuperAdmin(), avApproved($record, ['confirmed_aspects' => ['requirements']]), 'Revoked in a deletion test.')],
 ]);
 
+it('hides a record with verification history when a researcher confirms Delete', function () {
+    $record = deletionDocument();
+    $researcher = avResearcher();
+    $verification = avDraft($record, recorder: $researcher);
+
+    $this->actingAs($researcher)->delete(deletionRoute($record, 'remove'))
+        ->assertRedirect(route('admin.documents.index'))->assertSessionHas('success');
+
+    expect($record->fresh()->isHidden())->toBeTrue();
+    $this->assertModelExists($verification);
+});
+
 it('still deletes records without verification history', function (Closure $makeRecord) {
     $record = $makeRecord();
     $this->actingAs(avSuperAdmin());

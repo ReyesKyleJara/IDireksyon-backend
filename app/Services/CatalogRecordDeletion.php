@@ -5,6 +5,8 @@ namespace App\Services;
 use App\Models\ContentChangeLog;
 use App\Models\Document;
 use App\Models\GovernmentId;
+use App\Models\User;
+use App\Support\ResidentVisibility;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -77,15 +79,27 @@ class CatalogRecordDeletion
     }
 
     /** Runs in one transaction and returns the success message. */
-    public function delete(GovernmentId|Document $record): string
+    public function delete(GovernmentId|Document $record, ?User $archiveActor = null): string
     {
-        return CatalogResidentReferences::transaction(function () use ($record) {
+        return CatalogResidentReferences::transaction(function () use ($record, $archiveActor) {
             $record = $record->newQuery()->whereKey($record->id)->lockForUpdate()->firstOrFail();
-            if (app(CatalogResidentReferences::class)->exists($record, lock: true)) {
+            $residentReferences = app(CatalogResidentReferences::class)->exists($record, lock: true);
+            $verificationHistory = $record->agencyVerifications()->lockForUpdate()->exists();
+            if ($archiveActor && ($residentReferences || $verificationHistory)) {
+                if (! $record->isHidden()) {
+                    $values = ['hidden_at' => now(), 'hidden_by' => $archiveActor->getKey()];
+                    $record->newQueryWithoutScopes()->whereKey($record->getKey())->toBase()->update($values);
+                    $record->forceFill($values)->syncOriginalAttributes(array_keys($values));
+                    ResidentVisibility::forget();
+                    ContentChangeLog::record($record, 'hidden', ['hidden_at']);
+                }
+
+                return $record->name.' hidden from residents. Its saved references and history were kept.';
+            }
+            if ($residentReferences) {
                 throw ValidationException::withMessages(['catalog_deletion' => self::BLOCKED_MESSAGE]);
             }
-            // Verification rows are never deleted, so a record with history is never deleted either.
-            if ($record->agencyVerifications()->lockForUpdate()->exists()) {
+            if ($verificationHistory) {
                 throw ValidationException::withMessages(['catalog_deletion' => self::VERIFICATION_BLOCKED_MESSAGE]);
             }
             $tables = self::TABLES[$record::class];

@@ -119,16 +119,13 @@
     </form>
     {{-- Outside the edit form: a form inside a form is not allowed. --}}
     @if($office->exists && ! ($embedded ?? false) && isset($deletion))
-        @can('delete-catalog-records')
+        @can('access-cms')
         <section class="admin-panel mt-6 flex flex-col gap-3 border-red-100 p-6 sm:flex-row sm:items-center sm:justify-between">
             <div>
                 <h2 class="text-lg font-semibold text-slate-900">Delete Office</h2>
                 <p class="mt-1 text-sm text-slate-500">
-                    @if($deletion['can_delete'])
-                        Permanently removes this office and its opening hours.
-                    @else
-                        Kept because it is part of agency verification history.
-                    @endif
+                    Removes this office from linked IDs and documents. Verification history is kept.
+
                 </p>
             </div>
             @include('admin.offices.partials.delete', [

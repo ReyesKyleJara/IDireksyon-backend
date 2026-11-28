@@ -26,9 +26,7 @@ class OfficeDeletion
     {
         return DB::transaction(function () use ($office) {
             $office = Office::whereKey($office->id)->lockForUpdate()->firstOrFail();
-            if (CatalogAgencyVerification::where('office_id', $office->id)->lockForUpdate()->exists()) {
-                throw ValidationException::withMessages(['office_deletion' => self::VERIFICATION_MESSAGE]);
-            }
+            $hasHistory = CatalogAgencyVerification::where('office_id', $office->id)->lockForUpdate()->exists();
 
             foreach ([$office->governmentIds(), $office->documents()] as $records) {
                 foreach ($records->lockForUpdate()->get() as $record) {
@@ -51,6 +49,13 @@ class OfficeDeletion
             }
 
             $name = $office->name;
+            if ($hasHistory) {
+                $office->governmentIds()->detach();
+                $office->documents()->detach();
+
+                return $name.' removed from linked records. The office and verification history remain in the CMS.';
+            }
+
             // The audit observer records the deletion in the content change log.
             $office->delete();
 

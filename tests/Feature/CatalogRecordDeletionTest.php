@@ -275,14 +275,14 @@ it('blocks saved journey references without exposing a resident count', function
 it('lets a Super Admin see the Delete action', function ($model, $resource) {
     $record = $model::create(['name' => 'Entry']);
 
-    $this->get('/admin/'.$resource.'/'.$record->id)->assertOk()->assertSee('Delete permanently')->assertSee('catalogDelete(', false);
+    $this->get('/admin/'.$resource.'/'.$record->id)->assertOk()->assertSee('Delete Entry?')->assertSee('Cancel');
 })->with([[GovernmentId::class, 'government-ids'], [Document::class, 'documents']]);
 
-it('hides deletion from Researchers and refuses direct requests', function ($model, $resource) {
+it('gives Researchers the confirmation modal and keeps the permanent-only endpoint restricted', function ($model, $resource) {
     $record = $model::create(['name' => 'Entry']);
     $this->actingAs(User::factory()->create(['role' => 'researcher']));
 
-    $this->get('/admin/'.$resource.'/'.$record->id)->assertOk()->assertDontSee('Delete permanently')->assertDontSee('catalogDelete(', false);
+    $this->get('/admin/'.$resource.'/'.$record->id)->assertOk()->assertSee('Delete Entry?')->assertSee(route('admin.'.$resource.'.remove', $record), false);
     $this->getJson(impactPath($record))->assertForbidden();
     $this->delete(deletePath($record))->assertForbidden();
     $this->deleteJson(deletePath($record))->assertForbidden();
@@ -321,3 +321,27 @@ it('has no quick delete on the Documents list', function () {
 it('leaves the public legal pages alone', function ($path) {
     $this->get($path)->assertOk()->assertSee('GeoBytes');
 })->with(['/privacy', '/account-deletion']);
+
+
+it('lets a researcher remove entries while retaining resident references', function ($model, $resource, $relationship) {
+    $resident = User::factory()->create();
+    $researcher = User::factory()->create(['role' => 'researcher']);
+    $linked = $model::create(['name' => 'Used entry']);
+    $unused = $model::create(['name' => 'Unused entry']);
+    $resident->$relationship()->attach($linked);
+
+    $this->actingAs($researcher)
+        ->delete(route('admin.'.$resource.'.remove', $linked))
+        ->assertRedirect(route('admin.'.$resource.'.index'))->assertSessionHas('success');
+    expect($linked->fresh()->isHidden())->toBeTrue()
+        ->and($resident->$relationship()->whereKey($linked->id)->exists())->toBeTrue();
+
+    $this->delete(route('admin.'.$resource.'.remove', $unused))
+        ->assertRedirect(route('admin.'.$resource.'.index'))->assertSessionHas('success');
+    $this->assertModelMissing($unused);
+
+    $this->actingAs($resident)->delete(route('admin.'.$resource.'.remove', $linked))->assertForbidden();
+})->with([
+    [GovernmentId::class, 'government-ids', 'ownedGovernmentIds'],
+    [Document::class, 'documents', 'ownedDocuments'],
+]);

@@ -56,7 +56,7 @@ class OfficeController extends Controller
 
     public function destroy(Office $office, OfficeDeletion $deletion)
     {
-        Gate::authorize('delete-catalog-records');
+        Gate::authorize('access-cms');
 
         return redirect()->route('admin.offices.index')->with('success', $deletion->delete($office));
     }
