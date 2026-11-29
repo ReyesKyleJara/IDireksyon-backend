@@ -152,6 +152,30 @@ it('lets a resident change a saved path and keeps targets for deletion safety', 
         ->toThrow(\Illuminate\Validation\ValidationException::class);
 });
 
+it('starts a new build without reusing a previous supporting choice', function () {
+    $resident = User::factory()->create();
+    $target = GovernmentId::create(['name' => 'Target']);
+    $paper = Document::create(['name' => 'Supporting paper', 'application_process' => 'Documented steps']);
+    $alternative = Document::create(['name' => 'Alternative paper', 'application_process' => 'Documented steps']);
+    modeGroup(modeSet($target), [$paper, $alternative]);
+    $planner = app(RoadmapPlanner::class);
+    $first = $planner->build($resident, [$target->id]);
+    $choice = modeStep($first);
+    $picked = $planner->build($resident, [$target->id], [], [
+        'key' => $choice['resolution_key'], 'type' => 'document', 'id' => $paper->id,
+        'way_id' => $choice['suggestions'][0]['way_id'],
+    ]);
+
+    expect($picked['saved_choices'])->toHaveCount(1);
+    $this->actingAs($resident)->postJson('/api/auth/roadmap-plan', [
+        'target_government_id_ids' => [$target->id], 'start_fresh' => true,
+    ])->assertOk()->assertJsonPath('data.saved_choices', []);
+    expect(DB::table('resident_journey_resolutions')->where('user_id', $resident->id)->count())->toBe(0);
+    $fresh = $planner->build($resident, [$target->id]);
+    expect(modeStep($fresh)['kind'])->toBe('requirement')
+        ->and(array_column($fresh['steps'], 'name'))->not->toContain('Supporting paper');
+});
+
 function modeJourney(User $user): array
 {
     $paper = Document::create(['name' => 'Paper']);

@@ -13,15 +13,18 @@ use Illuminate\Validation\ValidationException;
 
 class RoadmapPlanner
 {
-    public function build(User $resident, array $targets, array $documentTargets = [], ?array $resolution = null): array
+    public function build(User $resident, array $targets, array $documentTargets = [], ?array $resolution = null, bool $startFresh = false): array
     {
-        return CatalogResidentReferences::transaction(function () use ($resident, $targets, $documentTargets, $resolution) {
+        return CatalogResidentReferences::transaction(function () use ($resident, $targets, $documentTargets, $resolution, $startFresh) {
             $keys = [...array_map(fn ($id) => 'government_id:'.$id, $targets), ...array_map(fn ($id) => 'document:'.$id, $documentTargets)];
             sort($keys);
             $journeyKey = hash('sha256', json_encode($keys));
             // The account lock serializes independent option clicks for this resident.
-            if ($resolution !== null) {
+            if ($resolution !== null || $startFresh) {
                 User::whereKey($resident->id)->lockForUpdate()->firstOrFail();
+            }
+            if ($startFresh) {
+                DB::table('resident_journey_resolutions')->where('user_id', $resident->id)->where('journey_key', $journeyKey)->delete();
             }
             $saved = DB::table('resident_journey_resolutions')->where('user_id', $resident->id)->where('journey_key', $journeyKey)->value('selections');
             $selections = $saved ? json_decode($saved, true, 512, JSON_THROW_ON_ERROR) : ['paths' => [], 'groups' => []];

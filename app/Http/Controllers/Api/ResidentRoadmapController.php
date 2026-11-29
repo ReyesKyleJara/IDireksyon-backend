@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Services\RoadmapPlanner;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 class ResidentRoadmapController extends Controller
 {
@@ -25,8 +26,12 @@ class ResidentRoadmapController extends Controller
             'resolution.id' => ['sometimes', 'integer', 'min:1'],
             'resolution.way_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'resolution.reset' => ['sometimes', 'accepted'],
+            'start_fresh' => ['sometimes', 'boolean'],
         ]);
+        if (($data['start_fresh'] ?? false) && isset($data['resolution'])) {
+            throw ValidationException::withMessages(['start_fresh' => 'Start a fresh roadmap before choosing an option.']);
+        }
 
-        return response()->json(['data' => $planner->build($resident, $data['target_government_id_ids'] ?? [], $data['target_document_ids'] ?? [], $data['resolution'] ?? null)]);
+        return response()->json(['data' => $planner->build($resident, $data['target_government_id_ids'] ?? [], $data['target_document_ids'] ?? [], $data['resolution'] ?? null, $data['start_fresh'] ?? false)]);
     }
 }
