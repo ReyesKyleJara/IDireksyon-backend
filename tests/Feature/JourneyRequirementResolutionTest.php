@@ -532,6 +532,11 @@ it('preserves the current PhilSys Birth Certificate plus manual-ID combination a
     $remaining = journeyPending($partial)[0];
     expect($remaining['manual_preparation'])->toBeFalse()
         ->and(array_column($remaining['suggestions'], 'name'))->toContain('Postal ID');
+    $manual = collect($remaining['suggestions'])->firstWhere('type', 'manual');
+    expect($manual['name'])->toBe('Government-issued photo ID with signature');
+    $confirmed = app(RoadmapPlanner::class)->build($resident, [$c['philsys']->id, $c['passport']->id], [], journeyChoose($remaining, $manual));
+    expect(journeyPending($confirmed))->toBe([])
+        ->and(array_column($confirmed['saved_choices'], 'selected'))->toContain('PSA Birth Certificate, Government-issued photo ID with signature');
 
     // Simulate the user's CMS correction in the isolated test database:
     // add a separate complete Birth Certificate-only alternative.

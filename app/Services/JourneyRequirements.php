@@ -207,7 +207,9 @@ class JourneyRequirements
                     if (count(array_unique([...$savedWay['owned'], ...array_keys($planned)])) >= $savedWay['required_count']) {
                         break;
                     }
-                    if (isset($savedWay['items_by_key'][$itemKey], $catalog[$itemKey])
+                    if (str_starts_with($itemKey, 'manual:') && isset($savedWay['items_by_key'][$itemKey])) {
+                        $planned[$itemKey] = true;
+                    } elseif (isset($savedWay['items_by_key'][$itemKey], $catalog[$itemKey])
                         && (isset($owned[$itemKey]) || self::suggestible($catalog[$itemKey]))) {
                         $planned[$itemKey] = true;
                     }
@@ -218,7 +220,9 @@ class JourneyRequirements
             // a custom photo-ID item with no further guided option).
             if ($savedWay && count(array_unique([...$savedWay['owned'], ...array_keys($planned)])) >= $savedWay['required_count']) {
                 foreach (array_keys($planned) as $itemKey) {
-                    $rows[] = $this->linked($itemKey, $catalog[$itemKey]['name'], $owned, $catalog);
+                    $rows[] = str_starts_with($itemKey, 'manual:')
+                        ? ['type' => 'custom', 'id' => null, 'name' => $savedWay['items_by_key'][$itemKey]['name'], 'status' => 'satisfied', 'condition' => null]
+                        : $this->linked($itemKey, $catalog[$itemKey]['name'], $owned, $catalog);
                 }
                 $confirmOwned($savedWay);
                 continue;
@@ -237,6 +241,13 @@ class JourneyRequirements
                 $remaining = $remaining === null ? $missing : min($remaining, $missing);
                 foreach ($way['items_by_key'] as $itemKey => $item) {
                     if (self::itemKey($item) === null) {
+                        if ($savedWay && $way['id'] === $savedWay['id'] && ! isset($planned[$itemKey])
+                            && preg_match('/government[- ]issued.*id/i', $item['name'] ?? '')
+                            && preg_match('/photo/i', $item['name'] ?? '')
+                            && preg_match('/signature|thumbmark/i', $item['name'] ?? '')) {
+                            $suggestions[] = ['type' => 'manual', 'id' => $item['id'], 'name' => $item['name'],
+                                'way_id' => $way['id'], 'remaining_count' => $missing];
+                        }
                         continue;
                     }
                     $hasLinked = true;
@@ -251,7 +262,9 @@ class JourneyRequirements
                 }
             }
             foreach (array_keys($planned) as $itemKey) {
-                $rows[] = $this->linked($itemKey, $catalog[$itemKey]['name'], $owned, $catalog);
+                $rows[] = str_starts_with($itemKey, 'manual:')
+                    ? ['type' => 'custom', 'id' => null, 'name' => $savedWay['items_by_key'][$itemKey]['name'], 'status' => 'satisfied', 'condition' => null]
+                    : $this->linked($itemKey, $catalog[$itemKey]['name'], $owned, $catalog);
             }
             if ($remaining === 0) {
                 continue;
@@ -266,8 +279,10 @@ class JourneyRequirements
             $pending[] = [
                 'key' => $key, 'kind' => 'requirement', 'owner_key' => $owner, 'set_id' => $set['id'], 'group_id' => $group['id'],
                 'name' => $label, 'remaining_count' => $remaining,
-                'message' => trim(($remaining === 1 ? 'You still need at least one accepted option.' : 'You still need at least '.$remaining.' accepted options.')
-                    .' '.(collect($ways)->first(fn ($way) => $way['confirmable'])['qualification_label'] ?? '')),
+                'message' => $savedWay && collect($suggestions)->contains(fn ($option) => $option['type'] === 'manual')
+                    ? 'This combination also needs an ID with the listed details. Check your actual ID and confirm it before continuing.'
+                    : trim(($remaining === 1 ? 'You still need at least one accepted option.' : 'You still need at least '.$remaining.' accepted options.')
+                        .' '.(collect($ways)->first(fn ($way) => $way['confirmable'])['qualification_label'] ?? '')),
                 'suggestions' => $suggestions,
             ];
         }

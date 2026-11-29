@@ -116,9 +116,11 @@ class RoadmapPlanner
         }
         foreach ($selections['groups'] ?? [] as $key => $choice) {
             $owner = implode(':', array_slice(explode(':', $key), 0, 2));
-            $names = array_values(array_filter(array_map(fn ($item) => $catalog[$item]['name'] ?? null, $choice['items'] ?? [])));
+            $group = preg_match('/:group:(\d+)$/', $key, $match)
+                ? collect($checklists[$owner] ?? [])->flatMap(fn ($set) => $set['groups'])->firstWhere('id', (int) $match[1]) : null;
+            $manualItems = collect($group['ways'] ?? [])->flatMap(fn ($way) => $way['items'])->keyBy(fn ($item) => 'manual:'.$item['id']);
+            $names = array_values(array_filter(array_map(fn ($item) => $catalog[$item]['name'] ?? $manualItems->get($item)['name'] ?? null, $choice['items'] ?? [])));
             if (isset($nodes[$owner]) && $names !== [] && preg_match('/:group:(\d+)$/', $key, $match)) {
-                $group = collect($checklists[$owner] ?? [])->flatMap(fn ($set) => $set['groups'])->firstWhere('id', (int) $match[1]);
                 $choices[] = ['key' => $key, 'kind' => 'requirement', 'owner_key' => $owner,
                     'name' => $group['title'] ?? 'Accepted option', 'selected' => implode(', ', $names)];
             }
@@ -422,6 +424,11 @@ class RoadmapPlanner
 
                         continue;
                     }
+                    if ($option['type'] === 'manual') {
+                        $options[] = [...$option, 'manual_confirmation' => true];
+
+                        continue;
+                    }
                     $metrics = $this->optionMetrics($option, $pending, $catalog, $checklists, $selected, $owned, $included, $age, $selections,
                         array_fill_keys(array_keys(array_filter($states, fn ($state) => $state === 'visiting')), true));
                     if ($metrics === null) {
@@ -431,7 +438,8 @@ class RoadmapPlanner
                     $options[] = [...$option, ...$metrics, 'image_url' => $catalog[$option['type'].':'.$option['id']]['image_url'] ?? null, 'in_journey' => isset($included[$option['type'].':'.$option['id']]), 'already_owned' => isset($owned[$option['type'].':'.$option['id']])];
                 }
                 if ($pending['kind'] !== 'path') {
-                    $options = $this->rankOptions($options);
+                    $manualOptions = array_values(array_filter($options, fn ($option) => $option['type'] === 'manual'));
+                    $options = [...$this->rankOptions(array_values(array_filter($options, fn ($option) => $option['type'] !== 'manual'))), ...$manualOptions];
                 }
                 $nodes[$pendingKey] = [
                     ...$pending, 'type' => 'unresolved_requirement', 'id' => $pending['group_id'] ?? $record['id'],

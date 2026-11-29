@@ -81,7 +81,7 @@ class ResidentJourneyController extends Controller
             'resolution' => ['required', 'array:key,set_id,type,id,way_id,reset'],
             'resolution.key' => ['required', 'string', 'max:255'],
             'resolution.set_id' => ['sometimes', 'integer', 'min:1'],
-            'resolution.type' => ['sometimes', 'in:government_id,document'],
+            'resolution.type' => ['sometimes', 'in:government_id,document,manual'],
             'resolution.id' => ['sometimes', 'integer', 'min:1'],
             'resolution.way_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'resolution.reset' => ['sometimes', 'accepted'],
