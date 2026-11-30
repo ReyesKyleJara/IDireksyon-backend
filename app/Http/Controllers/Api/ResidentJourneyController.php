@@ -130,13 +130,8 @@ class ResidentJourneyController extends Controller
             }
             $steps = $saved->roadmapSteps();
             $step = collect($steps)->first(fn ($step) => ResidentJourney::identity($step) === $data['step_identity']);
-            $guideStep = collect($steps)->first(fn ($step) => in_array($data['step_identity'], ResidentJourney::guideIdentities($step), true));
-            $step ??= $guideStep;
             if (! $step || ! ResidentJourney::actionable($step)) {
                 throw ValidationException::withMessages(['step_identity' => 'This is not an actionable step in this journey.']);
-            }
-            if (! $guideStep && ResidentJourney::guideIdentities($step) !== []) {
-                throw ValidationException::withMessages(['step_identity' => 'Complete the individual application steps instead.']);
             }
             if (($step['inventory_available'] ?? false) && ($step['inventory_decision'] ?? null) === null) {
                 throw ValidationException::withMessages(['step_identity' => 'Choose whether to use the item in your Inventory first.']);

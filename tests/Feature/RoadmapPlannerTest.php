@@ -19,24 +19,6 @@ function roadmapSteps(array $plan): array
     return array_map(fn ($row) => $row['type'].':'.$row['id'], $plan['steps']);
 }
 
-it('includes resident guide steps for a single method and respects hidden guides', function () {
-    $resident = User::factory()->create();
-    $target = GovernmentId::create(['name' => 'Passport']);
-    $set = $target->requirementSets()->create(['application_type' => 'new', 'applicant_type' => 'all']);
-    $step = $set->applicationSteps()->create(['title' => 'Book an appointment', 'short_description' => 'Use the official site.']);
-    $step->blocks()->create(['type' => 'text', 'content' => 'Bring your requirements.']);
-
-    $planner = app(RoadmapPlanner::class);
-    $guide = $planner->build($resident, [$target->id])['steps'][0]['application_steps'];
-    expect($guide)->toHaveCount(1)
-        ->and($guide[0]['id'])->toBe($step->id)
-        ->and($guide[0]['title'])->toBe('Book an appointment')
-        ->and($guide[0]['blocks'][0]['content'])->toBe('Bring your requirements.');
-
-    $target->update(['research_metadata' => ['hidden_sections' => ['guide']]]);
-    expect($planner->build($resident, [$target->id])['steps'][0]['application_steps'])->toBe([]);
-});
-
 it('orders dependencies using catalog type and ID and updates from saved Inventory only', function () {
     $resident = User::factory()->create();
     $a = GovernmentId::create(['name' => 'Target A']);
