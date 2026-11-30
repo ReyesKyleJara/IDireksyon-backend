@@ -32,10 +32,8 @@ it('keeps informational linked items usable in Inventory and represents missing 
         'document_ids' => $type === 'document' ? [$reference->id] : [],
     ])->assertOk();
     $plan = $planner->build($resident, [$owner->id]);
-    $target = collect($plan['steps'])->firstWhere('name', $owner->name);
-    expect(array_column($plan['steps'], 'name'))->toContain('Professional credential')
-        ->and($target['prerequisites'][0]['status'])->toBe('missing')
-        ->and($target['prerequisite_readiness']['percentage'])->toBe(0)
+    expect($plan['steps'][0]['prerequisites'][0]['status'])->toBe('satisfied')
+        ->and($plan['steps'][0]['prerequisite_readiness']['percentage'])->toBe(100)
         ->and($item->fresh()->{$type.'_id'})->toBe($reference->id)
         ->and($reference->fresh()->include_in_smart_sequencing)->toBeTrue();
     $this->getJson('/api/government-ids/'.$owner->id)->assertOk()->assertSee('Professional credential');

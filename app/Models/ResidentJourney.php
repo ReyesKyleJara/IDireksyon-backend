@@ -15,27 +15,6 @@ class ResidentJourney extends Model
         return ['plan' => 'array'];
     }
 
-    /** Call within the inventory update transaction, after locking the resident. */
-    public static function discardUnavailableInventoryDecisions(User $resident): void
-    {
-        $owned = array_fill_keys([
-            ...$resident->ownedGovernmentIds()->pluck('government_ids.id')->map(fn ($id) => 'government_id:'.$id)->all(),
-            ...$resident->ownedDocuments()->pluck('documents.id')->map(fn ($id) => 'document:'.$id)->all(),
-        ], true);
-        foreach (self::where('user_id', $resident->id)->lockForUpdate()->get() as $journey) {
-            $plan = $journey->plan;
-            if (! isset($plan['inventory_decisions'])) {
-                continue;
-            }
-            $decisions = array_intersect_key($plan['inventory_decisions'], $owned);
-            if ($decisions !== $plan['inventory_decisions']) {
-                $plan['inventory_decisions'] = $decisions;
-                unset($plan['inventory_revision']);
-                $journey->update(['plan' => $plan]);
-            }
-        }
-    }
-
     public static function identity(array $step): string
     {
         return $step['type'] === 'unresolved_requirement'
@@ -45,9 +24,9 @@ class ResidentJourney extends Model
     public static function actionable(array $step): bool
     {
         return (in_array($step['type'], ['government_id', 'document'], true) || self::manualPreparation($step))
-            && ! ($step['optional_inventory'] ?? false)
             && ! ($step['blocked'] ?? false)
-            && (($step['guidance_mode'] ?? 'guided') !== 'informational_only' || ($step['inventory_available'] ?? false));
+            && ! ($step['already_owned'] ?? false)
+            && ($step['guidance_mode'] ?? 'guided') !== 'informational_only';
     }
 
     public static function manualPreparation(array $step): bool
@@ -68,9 +47,6 @@ class ResidentJourney extends Model
     /** Actionable steps this step still depends on. Unrelated steps can finish in any order. */
     public static function waitingOn(array $step, array $steps, array $completed): array
     {
-        if (($step['inventory_available'] ?? false) && ($step['inventory_decision'] ?? null) !== false) {
-            return [];
-        }
         $actionable = [];
         foreach ($steps as $item) {
             if (self::actionable($item)) {
@@ -86,7 +62,7 @@ class ResidentJourney extends Model
             }
         }
         foreach ($step['prerequisites'] ?? [] as $row) {
-            if (($row['status'] ?? null) !== 'missing' || (($row['resolution'] ?? null) === 'reference_only' && ! ($row['inventory_evidence'] ?? false))
+            if (($row['status'] ?? null) !== 'missing' || ($row['resolution'] ?? null) === 'reference_only'
                 || ! in_array($row['type'] ?? null, ['government_id', 'document'], true)) {
                 continue;
             }
@@ -106,23 +82,7 @@ class ResidentJourney extends Model
             ->pluck('completed_at', 'step_identity');
         $completedAt = $completed;
         $completed = $completed->keys()->all();
-        $plan = $this->currentPlan();
-        $plan['steps'] = $this->withCatalogNotices($this->roadmapSteps($plan));
-        foreach ($plan['steps'] as $step) {
-            if (($step['inventory_available'] ?? false) && ($step['inventory_decision'] ?? null) === true) {
-                $completed[] = self::identity($step);
-            }
-        }
-        $completed = array_values(array_unique($completed));
-        // Previously completed dependents become pending if their evidence is
-        // removed or a confirmation is changed. Preserve history, not progress.
-        do {
-            $before = count($completed);
-            $completed = array_values(array_filter($completed, function ($identity) use ($plan, $completed) {
-                $step = collect($plan['steps'])->first(fn ($row) => self::identity($row) === $identity);
-                return ! $step || self::waitingOn($step, $plan['steps'], $completed) === [];
-            }));
-        } while (count($completed) < $before);
+        $plan = [...$this->plan, 'steps' => $this->withCatalogNotices($this->roadmapSteps())];
         $choices = collect($plan['steps'])->filter(fn ($step) => $step['type'] === 'unresolved_requirement' && ! self::manualPreparation($step))->map(self::identity(...))->all();
         // Old manual completion must never complete a newly restored choice.
         $completed = array_values(array_diff($completed, $choices));
@@ -143,7 +103,7 @@ class ResidentJourney extends Model
             'progress_percentage' => $percentage,
             // Set only when every step is done: the moment the last one finished.
             'completed_at' => $count > 0 && $count === count($steps)
-                ? Carbon::parse($completedAt->only($identities)->max() ?? $this->updated_at)->toIso8601String()
+                ? Carbon::parse($completedAt->only($identities)->max())->toIso8601String()
                 : null,
         ];
     }
@@ -193,10 +153,9 @@ class ResidentJourney extends Model
     }
 
     /** Hide old method-only prompts on read; keep the stored acquisition snapshot intact. */
-    public function roadmapSteps(?array $currentPlan = null): array
+    public function roadmapSteps(): array
     {
-        $currentPlan ??= $this->currentPlan();
-        $steps = array_values(array_filter($currentPlan['steps'], function ($step) {
+        $steps = array_values(array_filter($this->plan['steps'], function ($step) {
             if (($step['kind'] ?? null) !== 'path' || empty($step['suggestions'])) {
                 return true;
             }
@@ -218,11 +177,8 @@ class ResidentJourney extends Model
             && isset($step['owner_key'], $step['resolution_key']));
         if ($unresolved && (! empty($this->plan['target_government_id_ids']) || ! empty($this->plan['target_document_ids']))) {
             // Only refresh choices, never recalculate stored acquisition steps on read.
-            $current = $currentPlan !== $this->plan
-                ? $currentPlan
-                : app(\App\Services\RoadmapPlanner::class)->build(
-                    $this->resident(), $this->plan['target_government_id_ids'] ?? [], $this->plan['target_document_ids'] ?? [],
-                    null, false, $this->plan['inventory_decisions'] ?? []);
+            $current = app(\App\Services\RoadmapPlanner::class)->build(
+                $this->resident(), $this->plan['target_government_id_ids'] ?? [], $this->plan['target_document_ids'] ?? []);
             $currentChoices = collect($current['steps'])->where('type', 'unresolved_requirement')->keyBy('resolution_key');
             foreach ($steps as &$step) {
                 if ($step['type'] === 'unresolved_requirement' && isset($step['resolution_key'])
@@ -240,48 +196,6 @@ class ResidentJourney extends Model
         }
 
         return $steps;
-    }
-
-    /** Revalidate inventory decisions against current ownership on every read. */
-    public function currentPlan(): array
-    {
-        $resident = $this->resident();
-        if (isset($this->plan['inventory_revision'])) {
-            $inventory = [
-                ...$resident->ownedGovernmentIds()->pluck('government_ids.id')->map(fn ($id) => 'government_id:'.$id)->all(),
-                ...$resident->ownedDocuments()->pluck('documents.id')->map(fn ($id) => 'document:'.$id)->all(),
-            ];
-            sort($inventory);
-            if (hash('sha256', json_encode($inventory, JSON_THROW_ON_ERROR)) === $this->plan['inventory_revision']) {
-                return $this->plan;
-            }
-        }
-        $hadInventory = collect($this->plan['steps'] ?? [])->contains(
-            fn ($step) => ($step['inventory_available'] ?? false) || ($step['already_owned'] ?? false)
-        );
-        if (! $hadInventory && empty($this->plan['inventory_decisions']) &&
-            ! $resident->ownedGovernmentIds()->exists() && ! $resident->ownedDocuments()->exists()) {
-            return $this->plan;
-        }
-        if (! array_key_exists('inventory_decisions', $this->plan)) {
-            $ids = $this->plan['target_government_id_ids'] ?? [];
-            $documents = $this->plan['target_document_ids'] ?? [];
-            // Some legacy snapshots contain synthetic or deleted catalog
-            // records. Keep those readable instead of inventing a new plan.
-            if (($ids === [] && $documents === []) ||
-                GovernmentId::whereKey($ids)->count() !== count($ids) ||
-                Document::whereKey($documents)->count() !== count($documents)) {
-                return $this->plan;
-            }
-        }
-        return app(\App\Services\RoadmapPlanner::class)->build(
-            $resident,
-            $this->plan['target_government_id_ids'] ?? [],
-            $this->plan['target_document_ids'] ?? [],
-            null,
-            false,
-            $this->plan['inventory_decisions'] ?? [],
-        );
     }
 
     private function resident(): \App\Models\User

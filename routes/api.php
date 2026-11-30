@@ -76,7 +76,6 @@ Route::prefix('auth')->group(function () {
         Route::post('journeys', [\App\Http\Controllers\Api\ResidentJourneyController::class, 'store']);
         Route::put('journeys/{journey}/resolution', [\App\Http\Controllers\Api\ResidentJourneyController::class, 'resolve'])->whereNumber('journey');
         Route::put('journeys/{journey}/completion', [\App\Http\Controllers\Api\ResidentJourneyController::class, 'complete'])->whereNumber('journey');
-        Route::put('journeys/{journey}/inventory-decision', [\App\Http\Controllers\Api\ResidentJourneyController::class, 'inventoryDecision'])->whereNumber('journey');
         Route::put('journeys/{journey}/refresh', [\App\Http\Controllers\Api\ResidentJourneyController::class, 'refresh'])->whereNumber('journey');
         Route::delete('journeys/{journey}', [\App\Http\Controllers\Api\ResidentJourneyController::class, 'destroy'])->whereNumber('journey');
 

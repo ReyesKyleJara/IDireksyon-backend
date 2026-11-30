@@ -159,7 +159,7 @@ test('blocked plans cannot be persisted as confirmed journeys', function () {
     $this->assertDatabaseCount('resident_journeys', 0);
 });
 
-test('later Inventory changes require confirmation without inferring completion', function () {
+test('later Inventory changes do not rewrite the saved timeline or infer completion', function () {
     $user = User::factory()->create();
     $targets = threeStepJourney($user);
     $this->actingAs($user);
@@ -167,10 +167,10 @@ test('later Inventory changes require confirmation without inferring completion'
     $document = Document::firstOrFail();
     $user->ownedDocuments()->attach($document);
     $this->postJson('/api/auth/journeys', $targets)->assertOk()
-        ->assertJsonPath('data.total_steps', 3)
+        ->assertJsonPath('data.plan', $saved['plan'])->assertJsonPath('data.total_steps', 3)
         ->assertJsonPath('data.completed_step_identities', [])->assertJsonPath('data.progress_percentage', 0);
-    $this->putJson('/api/auth/journeys/'.$saved['id'].'/inventory-decision', [
-        'step_identity' => 'document:'.$document->id, 'use_inventory' => true,
+    $this->putJson('/api/auth/journeys/'.$saved['id'].'/completion', [
+        'step_identity' => ResidentJourney::identity($saved['plan']['steps'][0]),
     ])->assertOk()->assertJsonPath('data.progress_percentage', 33);
     expect($user->ownedDocuments()->pluck('documents.id')->all())->toBe([$document->id]);
     $this->assertDatabaseCount('resident_government_ids', 0);
@@ -197,7 +197,7 @@ test('unrelated goals finish in any order while dependencies still come first', 
         ->assertOk()->assertJsonPath('data.progress_percentage', 100);
 });
 
-test('an owned target counts toward progress after explicit confirmation', function () {
+test('an owned target adds no progress step and cannot be completed', function () {
     $user = User::factory()->create();
     $owned = GovernmentId::create(['name' => 'Owned ID']);
     $other = GovernmentId::create(['name' => 'Other ID']);
@@ -205,22 +205,21 @@ test('an owned target counts toward progress after explicit confirmation', funct
     $this->actingAs($user);
     $journey = $this->postJson('/api/auth/journeys', [
         'target_government_id_ids' => [$owned->id, $other->id],
-    ])->assertCreated()->assertJsonPath('data.total_steps', 2)->json('data');
+    ])->assertCreated()->assertJsonPath('data.total_steps', 1)->json('data');
     $path = '/api/auth/journeys/'.$journey['id'].'/completion';
     $this->putJson($path, ['step_identity' => 'government_id:'.$owned->id])->assertUnprocessable();
-    $this->putJson('/api/auth/journeys/'.$journey['id'].'/inventory-decision', ['step_identity' => 'government_id:'.$owned->id, 'use_inventory' => true])->assertOk();
     $this->putJson($path, ['step_identity' => 'government_id:'.$other->id])
         ->assertOk()->assertJsonPath('data.progress_percentage', 100);
     $this->assertDatabaseCount('resident_government_ids', 1);
 });
 
-test('a roadmap of owned targets can be saved for confirmation', function () {
+test('a roadmap of only owned targets is not saved', function () {
     $user = User::factory()->create();
     $owned = GovernmentId::create(['name' => 'Owned ID']);
     $user->ownedGovernmentIds()->attach($owned);
     $this->actingAs($user)->postJson('/api/auth/journeys', ['target_government_id_ids' => [$owned->id]])
-        ->assertCreated()->assertJsonPath('data.progress_percentage', 0);
-    $this->assertDatabaseCount('resident_journeys', 1);
+        ->assertUnprocessable()->assertJsonPath('errors.journey.0', 'You already have everything in this roadmap.');
+    $this->assertDatabaseCount('resident_journeys', 0);
 });
 
 function journeyWithAcceptedOptions(bool $guided): GovernmentId
@@ -284,7 +283,7 @@ test('old snapshots with completed targets still require their unfinished manual
         'resident_journey_id' => $saved->id, 'step_identity' => 'government_id:'.$target->id, 'completed_at' => now(),
     ]);
     $this->actingAs($user)->getJson('/api/auth/journeys')->assertOk()
-        ->assertJsonPath('data.0.total_steps', 2)->assertJsonPath('data.0.progress_percentage', 0);
+        ->assertJsonPath('data.0.total_steps', 2)->assertJsonPath('data.0.progress_percentage', 50);
     $this->putJson('/api/auth/journeys/'.$saved->id.'/completion', ['step_identity' => $manual['resolution_key']])
         ->assertOk()->assertJsonPath('data.progress_percentage', 100);
 });

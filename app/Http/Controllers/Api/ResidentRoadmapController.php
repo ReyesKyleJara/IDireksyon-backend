@@ -27,13 +27,11 @@ class ResidentRoadmapController extends Controller
             'resolution.way_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'resolution.reset' => ['sometimes', 'accepted'],
             'start_fresh' => ['sometimes', 'boolean'],
-            'inventory_decisions' => ['sometimes', 'array', 'max:100'],
-            'inventory_decisions.*' => ['boolean'],
         ]);
         if (($data['start_fresh'] ?? false) && isset($data['resolution'])) {
             throw ValidationException::withMessages(['start_fresh' => 'Start a fresh roadmap before choosing an option.']);
         }
 
-        return response()->json(['data' => $planner->build($resident, $data['target_government_id_ids'] ?? [], $data['target_document_ids'] ?? [], $data['resolution'] ?? null, $data['start_fresh'] ?? false, $data['inventory_decisions'] ?? [])]);
+        return response()->json(['data' => $planner->build($resident, $data['target_government_id_ids'] ?? [], $data['target_document_ids'] ?? [], $data['resolution'] ?? null, $data['start_fresh'] ?? false)]);
     }
 }

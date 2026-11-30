@@ -155,25 +155,20 @@ class JourneyRequirements
 
                 return $way;
             }, $group['ways']);
-            $confirmOwned = function (array $way) use (&$rows, &$pending, $key, $owner, $set, $group, $label, $catalog) {
+            $confirmOwned = function (array $way) use (&$rows, &$pending, $key, $owner, $set, $group, $label) {
                 if ($way['confirmable'] && $way['owned']) {
                     $rows[] = $this->manual($label, null, 'confirmation');
-                    $pending[] = $this->confirmation($key, $owner, $set['id'], $group['id'], $label, $way, $catalog);
+                    $pending[] = $this->confirmation($key, $owner, $set['id'], $group['id'], $label, $way);
                 }
             };
 
             // OR ways are alternatives: never pool Inventory matches across ways.
             $satisfied = collect($ways)->first(fn ($way) => $way['verifiable'] && $way['required_count'] > 0 && count($way['owned']) >= $way['required_count']);
             if ($satisfied) {
-                foreach (array_slice(array_unique($satisfied['owned']), 0, $satisfied['required_count']) as $itemKey) {
-                    if (isset($catalog[$itemKey])) {
-                        $row = $this->linked($itemKey, $catalog[$itemKey]['name'], $owned, $catalog);
-                        if (isset($satisfied['identity_match'])) {
-                            $row['submission_note'] = $satisfied['identity_match'];
-                        }
-                        $rows[] = $row;
-                    }
-                }
+                $name = isset($satisfied['identity_match']) && count($satisfied['owned']) === $satisfied['required_count']
+                    ? $label.' — '.$satisfied['identity_match']
+                    : $label;
+                $rows[] = ['type' => 'requirement', 'id' => $group['id'], 'name' => $name, 'status' => 'satisfied', 'condition' => null];
 
                 continue;
             }
@@ -181,11 +176,6 @@ class JourneyRequirements
             // Ownership is self-reported: only the resident can confirm a qualified item.
             $confirmWay = collect($ways)->first(fn ($way) => $way['confirmable'] && $way['required_count'] > 0 && count($way['owned']) >= $way['required_count']);
             if ($confirmWay) {
-                foreach (array_slice(array_unique($confirmWay['owned']), 0, $confirmWay['required_count']) as $itemKey) {
-                    if (isset($catalog[$itemKey])) {
-                        $rows[] = $this->linked($itemKey, $catalog[$itemKey]['name'], $owned, $catalog);
-                    }
-                }
                 $confirmOwned($confirmWay);
 
                 continue;
@@ -229,11 +219,6 @@ class JourneyRequirements
             // not hide other accepted ways (for example a linked document plus
             // a custom photo-ID item with no further guided option).
             if ($savedWay && count(array_unique([...$savedWay['owned'], ...array_keys($planned)])) >= $savedWay['required_count']) {
-                foreach ($savedWay['owned'] as $itemKey) {
-                    if (isset($catalog[$itemKey])) {
-                        $rows[] = $this->linked($itemKey, $catalog[$itemKey]['name'], $owned, $catalog);
-                    }
-                }
                 foreach (array_keys($planned) as $itemKey) {
                     $rows[] = str_starts_with($itemKey, 'manual:')
                         ? ['type' => 'custom', 'id' => null, 'name' => $savedWay['items_by_key'][$itemKey]['name'], 'status' => 'satisfied', 'condition' => null]
@@ -281,14 +266,6 @@ class JourneyRequirements
                     ? ['type' => 'custom', 'id' => null, 'name' => $savedWay['items_by_key'][$itemKey]['name'], 'status' => 'satisfied', 'condition' => null]
                     : $this->linked($itemKey, $catalog[$itemKey]['name'], $owned, $catalog);
             }
-            $partialWay = $savedWay ?? (count($ways) === 1 && self::usable($ways[0]) ? $ways[0] : null);
-            if ($partialWay) {
-                foreach ($partialWay['owned'] as $itemKey) {
-                    if (isset($catalog[$itemKey])) {
-                        $rows[] = $this->linked($itemKey, $catalog[$itemKey]['name'], $owned, $catalog);
-                    }
-                }
-            }
             if ($remaining === 0) {
                 continue;
             }
@@ -313,7 +290,7 @@ class JourneyRequirements
         return compact('rows', 'pending');
     }
 
-    public function audience(array $set, ?int $age): ?bool
+    private function audience(array $set, ?int $age): ?bool
     {
         if ($set['applicant_type'] === 'all') {
             return true;
@@ -335,8 +312,7 @@ class JourneyRequirements
         if (($catalog[$key]['guidance_mode'] ?? null) === 'informational_only') {
             $row['resolution'] = 'reference_only';
             $row['message'] = 'Obtain this through the issuing institution; review its information.';
-        } elseif ($row['status'] === 'missing' && ($catalog[$key]['include_in_smart_sequencing'] ?? true) === false
-            && ! ($catalog[$key]['_inventory_declined'] ?? false)) {
+        } elseif ($row['status'] === 'missing' && ($catalog[$key]['include_in_smart_sequencing'] ?? true) === false) {
             // Excluded from sequencing, so it is something to prepare rather than an acquisition step.
             return $this->manual($name, null, 'task');
         }
@@ -349,9 +325,9 @@ class JourneyRequirements
         return ['type' => 'custom', 'id' => null, 'name' => $name, 'status' => 'manual', 'condition' => $condition, 'manual_kind' => $kind];
     }
 
-    private function confirmation(string $key, string $owner, int $setId, int $groupId, string $label, array $way, array $catalog): array
+    private function confirmation(string $key, string $owner, int $setId, int $groupId, string $label, array $way): array
     {
-        $names = array_map(fn ($identity) => $way['items_by_key'][$identity]['name'] ?? $catalog[$identity]['name'] ?? 'Inventory item', $way['owned']);
+        $names = array_map(fn ($identity) => $way['items_by_key'][$identity]['name'], $way['owned']);
 
         return [
             'key' => $key, 'kind' => 'requirement', 'owner_key' => $owner, 'set_id' => $setId, 'group_id' => $groupId,
