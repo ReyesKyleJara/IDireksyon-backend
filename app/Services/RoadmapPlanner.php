@@ -472,6 +472,30 @@ class RoadmapPlanner
             $ordered
         );
 
+        // Freeze only resident-facing guide data, never private research/evidence.
+        foreach ($steps as &$step) {
+            $model = match ($step['type']) {
+                'government_id' => GovernmentId::class,
+                'document' => Document::class,
+                default => null,
+            };
+            if (! $model || ($step['already_owned'] ?? false)) {
+                continue;
+            }
+            $step['journey_version'] = 1;
+            $owner = $model::find($step['id']);
+            $paths = CatalogEncoding::detail($owner)['request_paths'];
+            $general = array_values(array_filter($paths, fn ($path) => ! $path['is_request_method']));
+            $chosen = $selections['paths'][$step['type'].':'.$step['id']] ?? null;
+            $path = $chosen ? collect($general)->firstWhere('id', $chosen) : (count($general) === 1 ? $general[0] : null);
+            if ($path) {
+                $step['journey_path'] = $path;
+                $step['application_steps'] = $path['guide'];
+            }
+            // Request methods remain optional reference guides, not progress tasks.
+        }
+        unset($step);
+
         return [
             'target_government_id_ids' => array_values($targets),
             'target_document_ids' => array_values($documentTargets),

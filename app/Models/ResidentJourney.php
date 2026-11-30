@@ -37,6 +37,15 @@ class ResidentJourney extends Model
             && isset($step['suggestions']) && $step['suggestions'] === [];
     }
 
+    /** Stable identities scoped to the guide saved with this journey. */
+    public static function guideIdentities(array $step): array
+    {
+        return array_values(array_unique(array_map(
+            fn ($guide) => self::identity($step).':guide:'.$guide['id'],
+            array_filter($step['application_steps'] ?? [], fn ($guide) => isset($guide['id']) && is_numeric($guide['id']))
+        )));
+    }
+
     public static function countsForProgress(array $step): bool
     {
         // Old saved plans may still contain guided choices. Never hide those

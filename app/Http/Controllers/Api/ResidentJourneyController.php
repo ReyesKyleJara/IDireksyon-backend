@@ -123,30 +123,38 @@ class ResidentJourneyController extends Controller
 
         return CatalogResidentReferences::transaction(function () use ($user, $journey, $data) {
             $saved = ResidentJourney::where('user_id', $user->id)->lockForUpdate()->findOrFail($journey);
-            if (($data['completed'] ?? true) === false) {
-                DB::table('resident_journey_completions')->where('resident_journey_id', $saved->id)
-                    ->where('step_identity', $data['step_identity'])->delete();
-
-                return response()->json(['data' => $saved->present()]);
-            }
             $steps = $saved->roadmapSteps();
-            $step = collect($steps)->first(fn ($step) => ResidentJourney::identity($step) === $data['step_identity']);
+            $identity = $data['step_identity'];
+            $step = collect($steps)->first(fn ($step) => ResidentJourney::identity($step) === $identity
+                || in_array($identity, ResidentJourney::guideIdentities($step), true));
             if (! $step || ! ResidentJourney::actionable($step)) {
                 throw ValidationException::withMessages(['step_identity' => 'This is not an actionable step in this journey.']);
             }
+            $parent = ResidentJourney::identity($step);
+            $guides = ResidentJourney::guideIdentities($step);
             $query = DB::table('resident_journey_completions')->where('resident_journey_id', $saved->id);
+            if (($data['completed'] ?? true) === false) {
+                // Undoing one substep reopens its parent; undoing the parent resets its guide.
+                (clone $query)->whereIn('step_identity', $identity === $parent ? [$parent, ...$guides] : [$parent, $identity])->delete();
+                return response()->json(['data' => $saved->present()]);
+            }
             $completed = (clone $query)->pluck('step_identity')->all();
-            if (! in_array($data['step_identity'], $completed, true)) {
-                $waiting = ResidentJourney::waitingOn($step, $steps, $completed);
-                // The order is a suggestion: the resident may record what actually happened.
-                if ($waiting && ! ($data['acknowledge_order'] ?? false)) {
-                    throw ValidationException::withMessages(['step_identity' => 'Complete '.implode(', ', array_column($waiting, 'name')).' first.']);
+            $waiting = ResidentJourney::waitingOn($step, $steps, $completed);
+            if ($waiting && ! ($data['acknowledge_order'] ?? false)) {
+                throw ValidationException::withMessages(['step_identity' => 'Complete '.implode(', ', array_column($waiting, 'name')).' first.']);
+            }
+            $add = $identity === $parent ? [$parent, ...$guides] : [$identity];
+            if ($guides && ! array_diff($guides, [...$completed, ...$add])) {
+                $add[] = $parent;
+            }
+            foreach (array_unique($add) as $key) {
+                if (! in_array($key, $completed, true)) {
+                    DB::table('resident_journey_completions')->insert([
+                        'resident_journey_id' => $saved->id,
+                        'step_identity' => $key,
+                        'completed_at' => now(),
+                    ]);
                 }
-                DB::table('resident_journey_completions')->insert([
-                    'resident_journey_id' => $saved->id,
-                    'step_identity' => $data['step_identity'],
-                    'completed_at' => now(),
-                ]);
             }
 
             return response()->json(['data' => $saved->present()]);
