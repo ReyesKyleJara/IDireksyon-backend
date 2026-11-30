@@ -66,7 +66,7 @@ class ResidentJourney extends Model
         foreach ($steps as $item) {
             if ($item['type'] === 'unresolved_requirement'
                 && ($item['owner_key'] ?? null) === self::identity($step)
-                && (! self::manualPreparation($item) || ! in_array(self::identity($item), $completed, true))) {
+                && ! self::preparationFinished($item, $completed)) {
                 $waiting[] = $item;
             }
         }
@@ -84,6 +84,38 @@ class ResidentJourney extends Model
         return $waiting;
     }
 
+    private static function preparationFinished(array $step, array $completed): bool
+    {
+        if (($step['preparation_status'] ?? null) === 'planned') {
+            return ! array_diff($step['planned_dependencies'], $completed);
+        }
+
+        return self::manualPreparation($step) && in_array(self::identity($step), $completed, true);
+    }
+
+    private static function presentPreparation(array $group, array $completed): array
+    {
+        foreach ($group['accepted_ways'] as &$way) {
+            foreach ($way['items'] as &$item) {
+                $planned = $item['planned_identity'] ?? null;
+                if ($planned !== null && ! ($item['already_owned'] ?? false)) {
+                    $acquired = in_array($planned, $completed, true);
+                    $item['can_confirm'] = $acquired;
+                    $item['confirmed'] = ($item['confirmed'] ?? false) && $acquired;
+                    $item['acquisition_completed'] = $acquired;
+                }
+            }
+            unset($item);
+        }
+        unset($way);
+        if (array_diff($group['confirmed_acquisitions'] ?? [], $completed)) {
+            $group['preparation_status'] = 'planned';
+            $group['message'] = 'Complete the planned acquisition to prepare this requirement.';
+        }
+
+        return $group;
+    }
+
     public function present(): array
     {
         $completed = DB::table('resident_journey_completions')
@@ -98,8 +130,33 @@ class ResidentJourney extends Model
         $steps = array_values(array_filter($plan['steps'], self::countsForProgress(...)));
         $identities = array_map(self::identity(...), array_filter($steps, self::actionable(...)));
         $count = count(array_intersect($identities, $completed));
-        $percentage = count($steps) ? (int) round(100 * $count / count($steps)) : 0;
-        if ($count < count($steps)) {
+        $total = count($steps);
+        if (($plan['journey_version'] ?? 0) >= 2) {
+            foreach ($plan['steps'] as &$step) {
+                if ($step['type'] === 'unresolved_requirement' && isset($step['accepted_ways'])) {
+                    if (($step['preparation_status'] ?? null) === 'planned' && self::preparationFinished($step, $completed)) {
+                        $step['preparation_status'] = 'satisfied';
+                        $count++;
+                    }
+                    $step = self::presentPreparation($step, $completed);
+                }
+                if (! self::actionable($step)) {
+                    if ($step['blocked'] ?? false) {
+                        $total++;
+                    }
+                    continue;
+                }
+                $step['confirmed_preparation'] = array_map(fn ($group) => self::presentPreparation($group, $completed), $step['confirmed_preparation'] ?? []);
+                $groups = array_filter($step['confirmed_preparation'], fn ($group) => $group['preparation_status'] !== 'not_applicable');
+                $confirmed = array_filter($groups, fn ($group) => $group['preparation_status'] === 'satisfied');
+                $guides = self::guideIdentities($step);
+                $total += count($groups) + count($guides);
+                $count += count($confirmed) + count(array_intersect($guides, $completed));
+            }
+            unset($step);
+        }
+        $percentage = $total ? (int) round(100 * $count / $total) : 0;
+        if ($count < $total) {
             $percentage = min(99, $percentage);
         }
 
@@ -108,10 +165,10 @@ class ResidentJourney extends Model
             'plan' => $plan,
             'completed_step_identities' => $completed,
             'completed_steps' => $count,
-            'total_steps' => count($steps),
+            'total_steps' => $total,
             'progress_percentage' => $percentage,
             // Set only when every step is done: the moment the last one finished.
-            'completed_at' => $count > 0 && $count === count($steps)
+            'completed_at' => $count > 0 && $count === $total
                 ? Carbon::parse($completedAt->only($identities)->max())->toIso8601String()
                 : null,
         ];
@@ -184,12 +241,15 @@ class ResidentJourney extends Model
         }));
         $unresolved = array_filter($steps, fn ($step) => $step['type'] === 'unresolved_requirement'
             && isset($step['owner_key'], $step['resolution_key']));
-        if ($unresolved && (! empty($this->plan['target_government_id_ids']) || ! empty($this->plan['target_document_ids']))) {
+        if (($this->plan['journey_version'] ?? 0) < 2 && $unresolved && (! empty($this->plan['target_government_id_ids']) || ! empty($this->plan['target_document_ids']))) {
             // Only refresh choices, never recalculate stored acquisition steps on read.
             $current = app(\App\Services\RoadmapPlanner::class)->build(
                 $this->resident(), $this->plan['target_government_id_ids'] ?? [], $this->plan['target_document_ids'] ?? []);
             $currentChoices = collect($current['steps'])->where('type', 'unresolved_requirement')->keyBy('resolution_key');
             foreach ($steps as &$step) {
+                if (self::manualPreparation($step)) {
+                    continue;
+                }
                 if ($step['type'] === 'unresolved_requirement' && isset($step['resolution_key'])
                     && $currentChoices->has($step['resolution_key'])) {
                     $step = $currentChoices[$step['resolution_key']];

@@ -49,9 +49,11 @@ it('recognises an owned qualified item as self-reported and asks the resident to
 
     $step = modeStep(app(RoadmapPlanner::class)->build($resident, [$target->id]));
 
-    expect($step['manual_preparation'])->toBeTrue()->and($step['suggestions'])->toBe([])
-        ->and($step['confirmation']['owned_names'])->toBe(['Card A'])
-        ->and($step['message'])->toContain('Card A')->toContain('still valid');
+    expect($step['manual_preparation'])->toBeFalse()
+        ->and(array_column($step['suggestions'], 'name'))->toBe(['Card B'])
+        ->and($step['accepted_ways'][0]['items'][0]['already_owned'])->toBeTrue()
+        ->and($step['accepted_ways'][0]['items'][0]['confirmed'])->toBeFalse()
+        ->and($step['accepted_ways'][0]['qualification_label'])->toContain('valid');
 });
 
 it('offers accepted alternatives without making every accepted item mandatory', function () {
@@ -73,8 +75,9 @@ it('keeps custom qualifications for manual review and never interprets them', fu
 
     $plan = app(RoadmapPlanner::class)->build($resident, [$target->id]);
 
-    expect(array_column($plan['steps'], 'name'))->toBe(['Target'])
-        ->and($plan['steps'][0]['prerequisites'][0]['manual_kind'])->toBe('review');
+    $step = modeStep($plan);
+    expect($step['accepted_ways'][0]['qualification_label'])->toContain('Different card')
+        ->and($step['accepted_ways'][0]['items'][0]['confirmed'])->toBeFalse();
 });
 
 it('classifies tasks and conditional items without adding acquisition steps', function () {
@@ -87,10 +90,10 @@ it('classifies tasks and conditional items without adding acquisition steps', fu
     modeGroup($set, [Document::create(['name' => 'Extra paper'])], [], ['title' => 'Extra', 'condition_type' => 'custom', 'condition_custom' => 'If it applies']);
 
     $plan = app(RoadmapPlanner::class)->build($resident, [$target->id]);
-    $kinds = array_column($plan['steps'][0]['prerequisites'], 'manual_kind', 'name');
-
-    expect(array_column($plan['steps'], 'name'))->toBe(['Target'])
-        ->and($kinds)->toBe(['Booking slip' => 'task', 'Appear in person' => 'task', 'Extra' => 'conditional']);
+    expect(array_column($plan['steps'], 'name'))->toBe(['Booking', 'Appearance', 'Extra', 'Target'])
+        ->and($plan['steps'][0]['suggestions'])->toBe([])
+        ->and($plan['steps'][1]['accepted_ways'][0]['items'][0]['can_confirm'])->toBeTrue()
+        ->and($plan['steps'][2]['condition_needs_review'])->toBeTrue();
 });
 
 it('never recommends an option or a target with no researched details', function () {
@@ -120,7 +123,8 @@ it('caps readiness below complete while requirements cannot be checked', functio
     modeGroup($set, ['Appear in person'], [], ['title' => 'Appearance']);
     $resident->ownedDocuments()->attach($paper);
 
-    expect(app(RoadmapPlanner::class)->build($resident, [$target->id])['steps'][0]['prerequisite_readiness']['percentage'])->toBe(99);
+    $plan = app(RoadmapPlanner::class)->build($resident, [$target->id]);
+    expect(modeStep($plan, 'government_id')['prerequisite_readiness']['percentage'])->toBe(0);
 });
 
 it('lets a resident change a saved path and keeps targets for deletion safety', function () {

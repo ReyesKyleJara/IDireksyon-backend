@@ -20,29 +20,27 @@ it('keeps informational linked items usable in Inventory and represents missing 
     $item = $group->items()->create(['type' => $type, $type.'_id' => $reference->id, 'submission_format' => 'original']);
     $planner = app(RoadmapPlanner::class);
     $plan = $planner->build($resident, [$owner->id]);
-    expect(array_column($plan['steps'], 'id'))->toBe([$owner->id])
+    $pending = $plan['steps'][0];
+    expect($pending['suggestions'])->toBe([])
+        ->and($pending['accepted_ways'][0]['items'][0]['name'])->toBe('Professional credential')
         ->and($plan['blocked'])->toBeFalse()
-        ->and($plan['steps'][0]['prerequisites'][0]['status'])->toBe('missing')
-        ->and($plan['steps'][0]['prerequisites'][0]['resolution'])->toBe('reference_only')
-        ->and($plan['steps'][0]['prerequisites'][0]['message'])->toContain('issuing institution')
-        ->and($plan['steps'][0]['prerequisites'][0]['condition'])->toBe('If required')
-        ->and($plan['steps'][0]['prerequisite_readiness']['percentage'])->toBe(0);
+        ->and($plan['steps'][1]['prerequisite_readiness']['percentage'])->toBe(0);
     $this->actingAs($resident)->putJson('/api/auth/inventory', [
         'government_id_ids' => $type === 'government_id' ? [$reference->id] : [],
         'document_ids' => $type === 'document' ? [$reference->id] : [],
     ])->assertOk();
-    $plan = $planner->build($resident, [$owner->id]);
+    $plan = $planner->build($resident, [$owner->id], [], ['key' => $pending['resolution_key'], 'item_id' => $item->id]);
     expect($plan['steps'][0]['prerequisites'][0]['status'])->toBe('satisfied')
         ->and($plan['steps'][0]['prerequisite_readiness']['percentage'])->toBe(100)
         ->and($item->fresh()->{$type.'_id'})->toBe($reference->id)
         ->and($reference->fresh()->include_in_smart_sequencing)->toBeTrue();
     $this->getJson('/api/government-ids/'.$owner->id)->assertOk()->assertSee('Professional credential');
     $this->getJson('/api/auth/inventory')->assertOk()->assertSee('Professional credential');
-    // Switching back retains the dependency relationship and restores guided insertion.
     $resident->ownedGovernmentIds()->detach(); $resident->ownedDocuments()->detach();
     $reference->update(['guidance_mode' => 'guided']);
     $plan = $planner->build($resident, [$owner->id]);
-    expect(array_column($plan['steps'], 'name'))->toBe([$deeper->name, $reference->name, $owner->name]);
+    expect(array_column($plan['steps'][0]['suggestions'], 'name'))->toBe(['Professional credential'])
+        ->and(array_column($plan['steps'], 'name'))->not->toContain($reference->name, $deeper->name);
 })->with([[GovernmentId::class], [Document::class]]);
 
 it('does not let reference-only presentation bypass unavailable dependency protection', function (string $availability) {

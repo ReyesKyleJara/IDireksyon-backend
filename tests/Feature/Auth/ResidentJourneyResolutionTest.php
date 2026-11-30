@@ -49,14 +49,15 @@ function legacyCredentialJourney(User $user): array
     $targets = [$target->id, $other->id];
     $planner = app(RoadmapPlanner::class);
     $plan = $planner->build($user, $targets);
-    $pending = collect($plan['steps'])->firstWhere('type', 'unresolved_requirement');
+    $pending = collect($plan['steps'])->firstWhere('name', 'Proof of Identity / Supporting Document');
     $option = collect($pending['suggestions'])->first(fn ($item) => $item['type'] === 'document' && $item['id'] === $birth->id);
     $plan = $planner->build($user, $targets, [], ['key' => $pending['resolution_key'], 'type' => 'document', 'id' => $birth->id, 'way_id' => $option['way_id']]);
-    $pending = collect($plan['steps'])->firstWhere('type', 'unresolved_requirement');
+    $pending = collect($plan['steps'])->firstWhere('name', 'Proof of Identity / Supporting Document');
+    unset($plan['journey_version']);
     foreach ($plan['steps'] as &$step) {
-        if ($step['type'] === 'unresolved_requirement') {
+        if (($step['resolution_key'] ?? null) === $pending['resolution_key']) {
             $step['suggestions'] = [];
-            $step['manual_preparation'] = true; // Old incorrectly classified snapshot.
+            $step['manual_preparation'] = true;
         }
     }
     unset($step);
@@ -76,15 +77,14 @@ test('saved credential choices refresh on read without rewriting the frozen acqu
         DB::table('resident_journey_completions')->insert(['resident_journey_id' => $saved->id, 'step_identity' => $identity, 'completed_at' => now()]);
     }
     $data = $this->actingAs($user)->getJson('/api/auth/journeys')->assertOk()->json('data.0');
-    $pending = collect($data['plan']['steps'])->firstWhere('type', 'unresolved_requirement');
-    expect($pending['manual_preparation'])->toBeFalse()
-        ->and($pending['suggestions'])->toHaveCount(4)
-        ->and(array_column($pending['suggestions'], 'recommended'))->toBe([true, true, true, false])
+    $pending = collect($data['plan']['steps'])->firstWhere('name', 'Proof of Identity / Supporting Document');
+    expect($pending['manual_preparation'])->toBeTrue()
+        ->and($pending['suggestions'])->toBe([])
         ->and($saved->fresh()->plan)->toBe($before)
-        ->and($data['completed_step_identities'])->toBe(['document:'.$fixture['birth']->id]);
-    $this->putJson('/api/auth/journeys/'.$saved->id.'/completion', ['step_identity' => $pending['resolution_key']])->assertUnprocessable();
-    $this->putJson('/api/auth/journeys/'.$saved->id.'/completion', ['step_identity' => 'government_id:'.$fixture['target']->id])->assertUnprocessable();
-    $this->assertDatabaseCount('resident_journey_completions', 2); // History is not deleted.
+        ->and($data['completed_step_identities'])->toBe(['document:'.$fixture['birth']->id, $pending['resolution_key']]);
+    $this->putJson('/api/auth/journeys/'.$saved->id.'/completion', ['step_identity' => $pending['resolution_key']])->assertOk();
+    $this->putJson('/api/auth/journeys/'.$saved->id.'/completion', ['step_identity' => 'government_id:'.$fixture['target']->id])->assertOk();
+    $this->assertDatabaseCount('resident_journey_completions', 3); // History is not deleted.
 });
 
 test('active resolution saves the actual fourth acquisition and retains existing completion identities', function () {
@@ -93,15 +93,16 @@ test('active resolution saves the actual fourth acquisition and retains existing
     $saved = $fixture['saved'];
     DB::table('resident_journey_completions')->insert(['resident_journey_id' => $saved->id, 'step_identity' => 'document:'.$fixture['birth']->id, 'completed_at' => now()]);
     $this->actingAs($user);
-    $pending = collect($this->getJson('/api/auth/journeys')->json('data.0.plan.steps'))->firstWhere('type', 'unresolved_requirement');
+    $current = $this->putJson('/api/auth/journeys/'.$saved->id.'/refresh')->assertOk()->json('data');
+    $pending = collect($current['plan']['steps'])->firstWhere('name', 'Proof of Identity / Supporting Document');
     $option = $pending['suggestions'][3];
     $result = $this->putJson('/api/auth/journeys/'.$saved->id.'/resolution', ['resolution' => [
         'key' => $pending['resolution_key'], 'type' => $option['type'], 'id' => $option['id'], 'way_id' => $option['way_id'],
     ]])->assertOk()->json('data');
-    expect(array_column($result['plan']['steps'], 'name'))->toContain($option['name'])->not->toContain('Proof of Identity / Supporting Document')
+    expect(array_column($result['plan']['steps'], 'name'))->toContain($option['name'])->toContain('Proof of Identity / Supporting Document')
         ->and($result['completed_step_identities'])->toBe(['document:'.$fixture['birth']->id])
         ->and($result['completed_step_identities'])->not->toContain($option['type'].':'.$option['id']);
-    expect($saved->fresh()->plan)->toBe($result['plan']);
+    expect($saved->fresh()->plan['saved_choices'])->toBe($result['plan']['saved_choices']);
     $this->getJson('/api/auth/journeys')->assertOk()->assertJsonPath('data.0.plan', $result['plan']);
     $this->assertDatabaseCount('resident_journey_completions', 1);
     $this->assertDatabaseCount('resident_government_ids', 0);
@@ -125,7 +126,7 @@ test('active resolution validates options scopes ownership and rolls back reject
     }
 });
 
-test('a genuinely unavailable guided requirement remains an explicit manual fallback', function () {
+test('unavailable reference requirements stay visible without a generic completion shortcut', function () {
     $user = User::factory()->create();
     $target = GovernmentId::create(['name' => 'Target']);
     $a = GovernmentId::create(['name' => 'Reference A', 'guidance_mode' => 'informational_only']);
@@ -133,12 +134,12 @@ test('a genuinely unavailable guided requirement remains an explicit manual fall
     resolutionGroup(resolutionSet($target), [['items' => [$a, $b]]]);
     $saved = $this->actingAs($user)->postJson('/api/auth/journeys', ['target_government_id_ids' => [$target->id]])->assertCreated()->json('data');
     $pending = collect($saved['plan']['steps'])->firstWhere('type', 'unresolved_requirement');
-    expect($pending['manual_preparation'])->toBeTrue()->and($pending['suggestions'])->toBe([]);
-    $this->putJson('/api/auth/journeys/'.$saved['id'].'/completion', ['step_identity' => $pending['resolution_key']])->assertOk();
+    expect($pending['manual_preparation'])->toBeFalse()->and($pending['suggestions'])->toBe([])
+        ->and(array_column($pending['accepted_ways'][0]['items'], 'name'))->toBe(['Reference A', 'Reference B']);
+    $this->putJson('/api/auth/journeys/'.$saved['id'].'/completion', ['step_identity' => $pending['resolution_key']])->assertUnprocessable();
 });
 
-
-test('a saved placeholder covered by a new complete CMS alternative is applied only after explicit review', function () {
+test('a newer CMS alternative is loaded only after explicit journey refresh', function () {
     $user = User::factory()->create();
     $fixture = legacyCredentialJourney($user);
     $saved = $fixture['saved'];
@@ -149,13 +150,12 @@ test('a saved placeholder covered by a new complete CMS alternative is applied o
     $item->save();
     $this->actingAs($user);
     $data = $this->getJson('/api/auth/journeys')->assertOk()->json('data.0');
-    $pending = collect($data['plan']['steps'])->firstWhere('type', 'unresolved_requirement');
-    expect($pending['manual_preparation'])->toBeFalse()
-        ->and($pending['resolution_ready'])->toBeTrue()
+    $pending = collect($data['plan']['steps'])->firstWhere('name', 'Proof of Identity / Supporting Document');
+    expect($pending['manual_preparation'])->toBeTrue()
         ->and($saved->fresh()->plan)->toBe($before);
-    $updated = $this->putJson('/api/auth/journeys/'.$saved->id.'/resolution', [
-        'resolution' => ['key' => $pending['resolution_key']],
-    ])->assertOk()->json('data');
-    expect(array_column($updated['plan']['steps'], 'name'))->not->toContain('Proof of Identity / Supporting Document')
+    $updated = $this->putJson('/api/auth/journeys/'.$saved->id.'/refresh')->assertOk()->json('data');
+    $pending = collect($updated['plan']['steps'])->firstWhere('name', 'Proof of Identity / Supporting Document');
+    expect($pending['manual_preparation'])->toBeFalse()
+        ->and($pending['accepted_ways'])->toHaveCount(3)
         ->and($updated['completed_step_identities'])->toBe([]);
 });

@@ -85,7 +85,8 @@ it('prioritizes accepted acquisitions using owned or planned evidence before a f
         $resident->ownedDocuments()->attach($evidence);
     }
     $before = suggestionSnapshot();
-    $plan = app(RoadmapPlanner::class)->build($resident, [$target->id, $otherTarget->id]);
+    $documentTargets = $owned ? [] : [$evidence->id];
+    $plan = app(RoadmapPlanner::class)->build($resident, [$target->id, $otherTarget->id], $documentTargets);
     $options = suggestionPending($plan)['suggestions'];
     expect(array_column($options, 'name'))->toBe(['Practical accepted ID', 'Fast but needs another ID'])
         ->and($options[0]['additional_steps'])->toBe(0)
@@ -119,8 +120,8 @@ it('evaluates an accepted candidate alternative using shared Roadmap evidence wi
     suggestionGroup(suggestionSet($needy), [['items' => [$additionalId]]]);
     $before = suggestionSnapshot();
     $planner = app(RoadmapPlanner::class);
-    $plan = $planner->build($resident, [$target->id, $otherTarget->id]);
-    $pending = suggestionPending($plan);
+    $plan = $planner->build($resident, [$target->id, $otherTarget->id], [$shared->id]);
+    $pending = collect($plan['steps'])->firstWhere('owner_key', 'government_id:'.$target->id);
     $option = collect($pending['suggestions'])->firstWhere('name', 'Flexible accepted ID');
     expect($pending['suggestions'][0]['name'])->toBe('Flexible accepted ID')
         ->and($option['additional_steps'])->toBe(0)
@@ -128,9 +129,12 @@ it('evaluates an accepted candidate alternative using shared Roadmap evidence wi
         ->and(array_column($plan['steps'], 'name'))->not->toContain('Flexible accepted ID')
         ->and(suggestionSnapshot())->toBe($before)
         ->and(DB::table('resident_journey_resolutions')->count())->toBe(0);
-    $chosen = $planner->build($resident, [$target->id, $otherTarget->id], [], suggestionChoose($pending, $option));
+    $chosen = $planner->build($resident, [$target->id, $otherTarget->id], [$shared->id], suggestionChoose($pending, $option));
+    $pending = collect($chosen['steps'])->firstWhere('owner_key', 'government_id:'.$candidate->id);
+    $option = collect($pending['suggestions'])->firstWhere('id', $shared->id);
+    $chosen = $planner->build($resident, [$target->id, $otherTarget->id], [$shared->id], suggestionChoose($pending, $option));
     $names = array_column($chosen['steps'], 'name');
-    expect($names)->toContain('Flexible accepted ID')->not->toContain('Other supporting document')->not->toContain('Accepted evidence')
+    expect($names)->toContain('Flexible accepted ID')->not->toContain('Other supporting document')
         ->and(array_count_values($names)['Shared supporting document'])->toBe(1)
         ->and(array_search('Shared supporting document', $names))->toBeLessThan(array_search('Flexible accepted ID', $names))
         ->and(array_search('Flexible accepted ID', $names))->toBeLessThan(array_search('Main target', $names));
@@ -228,7 +232,7 @@ it('uses the presence of applicable guided instructions only after time and cost
         ->and($options[1]['acquisition_flow_complete'])->toBeFalse();
 });
 
-it('retains a valid fourth option and choosing it replaces the generic unresolved step with the actual acquisition', function () {
+it('retains a valid fourth option and adds its acquisition only after approval', function () {
     $resident = User::factory()->create();
     $target = GovernmentId::create(['name' => 'Target']);
     $accepted = [];
@@ -244,7 +248,7 @@ it('retains a valid fourth option and choosing it replaces the generic unresolve
         ->and(suggestionSnapshot())->toBe($before)
         ->and(DB::table('resident_journey_resolutions')->count())->toBe(0);
     $chosen = $planner->build($resident, [$target->id], [], suggestionChoose($pending, $pending['suggestions'][3]));
-    expect(array_column($chosen['steps'], 'name'))->toBe(['Accepted option 4', 'Target'])
+    expect(collect($chosen['steps'])->whereIn('type', ['government_id', 'document'])->pluck('name')->all())->toBe(['Accepted option 4', 'Target'])
         ->and(DB::table('resident_journey_resolutions')->count())->toBe(1)
         ->and($resident->ownedGovernmentIds()->count())->toBe(0)
         ->and($resident->ownedDocuments()->count())->toBe(0)
@@ -341,7 +345,8 @@ it('does not advertise a partial accepted combination as needing no additional I
         ['count' => 2, 'items' => [$shared, 'Additional government-issued photo ID']],
         ['items' => [$complete]],
     ]);
-    $options = suggestionPending(app(RoadmapPlanner::class)->build($resident, [$target->id, $other->id]))['suggestions'];
+    $plan = app(RoadmapPlanner::class)->build($resident, [$target->id, $other->id], [$shared->id]);
+    $options = collect($plan['steps'])->firstWhere('owner_key', 'government_id:'.$target->id)['suggestions'];
     expect($options[0]['name'])->toBe('Complete accepted option');
     $partial = collect($options)->firstWhere('name', 'Shared evidence');
     expect($partial['combination_remaining'])->toBe(1)

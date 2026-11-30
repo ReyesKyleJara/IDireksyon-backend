@@ -238,7 +238,7 @@ function journeyWithAcceptedOptions(bool $guided): GovernmentId
     return $target;
 }
 
-test('zero-option requirements require manual completion without blocking unrelated targets', function () {
+test('zero-option requirements require accepted evidence without blocking unrelated targets', function () {
     $user = User::factory()->create();
     $target = journeyWithAcceptedOptions(false);
     $independent = Document::create(['name' => 'Independent document']);
@@ -253,31 +253,35 @@ test('zero-option requirements require manual completion without blocking unrela
     $this->putJson($path, ['step_identity' => 'document:'.$independent->id])
         ->assertOk()->assertJsonPath('data.progress_percentage', 33);
     $this->putJson($path, ['step_identity' => 'government_id:'.$target->id])->assertUnprocessable();
-    $this->putJson($path, ['step_identity' => $manual['resolution_key']])
+    $this->putJson($path, ['step_identity' => $manual['resolution_key']])->assertUnprocessable();
+    $this->putJson($path, ['step_identity' => 'government_id:'.$target->id, 'acknowledge_order' => true])
         ->assertOk()->assertJsonPath('data.progress_percentage', 67);
-    $this->getJson('/api/auth/journeys')->assertOk()->assertJsonPath('data.0.progress_percentage', 67);
-    $this->putJson($path, ['step_identity' => 'government_id:'.$target->id])
-        ->assertOk()->assertJsonPath('data.progress_percentage', 100);
-    $this->putJson($path, ['step_identity' => $manual['resolution_key']])
-        ->assertOk()->assertJsonPath('data.completed_steps', 3);
-    $this->assertDatabaseCount('resident_journey_completions', 3);
+    $this->getJson('/api/auth/journeys')->assertOk()->assertJsonPath('data.0.progress_percentage', 67)
+        ->assertJsonPath('data.0.completed_at', null);
+    $this->assertDatabaseCount('resident_journey_completions', 2);
     $this->assertDatabaseCount('resident_government_ids', 0);
     $this->assertDatabaseCount('resident_documents', 0);
 });
 
-test('guided choices cannot be bypassed by confirming directly through the API', function () {
+test('saves unfinished guided preparation without adding an acquisition', function () {
     $target = journeyWithAcceptedOptions(true);
-    $this->actingAs(User::factory()->create())->postJson('/api/auth/journeys', [
+    $saved = $this->actingAs(User::factory()->create())->postJson('/api/auth/journeys', [
         'target_government_id_ids' => [$target->id],
-    ])->assertUnprocessable()->assertJsonValidationErrors('journey');
-    $this->assertDatabaseCount('resident_journeys', 0);
+    ])->assertCreated()->assertJsonPath('data.progress_percentage', 0)->json('data');
+    expect($saved['plan']['steps'])->toHaveCount(2)
+        ->and($saved['plan']['steps'][0]['suggestions'])->toHaveCount(2);
+    $this->putJson('/api/auth/journeys/'.$saved['id'].'/completion', [
+        'step_identity' => $saved['plan']['steps'][0]['resolution_key'],
+    ])->assertUnprocessable();
 });
 
 test('old snapshots with completed targets still require their unfinished manual preparation', function () {
     $user = User::factory()->create();
     $target = journeyWithAcceptedOptions(false);
     $plan = app(\App\Services\RoadmapPlanner::class)->build($user, [$target->id]);
-    $manual = collect($plan['steps'])->firstWhere('type', 'unresolved_requirement');
+    unset($plan['journey_version']);
+    $plan['steps'][0]['manual_preparation'] = true;
+    $manual = $plan['steps'][0];
     $saved = ResidentJourney::create(['user_id' => $user->id, 'journey_key' => str_repeat('b', 64), 'plan' => $plan]);
     DB::table('resident_journey_completions')->insert([
         'resident_journey_id' => $saved->id, 'step_identity' => 'government_id:'.$target->id, 'completed_at' => now(),

@@ -59,9 +59,8 @@ class ResidentJourneyController extends Controller
                 return $existing;
             }
             $plan = $planner->build($user, $targets, $documents);
-            if (($plan['blocked'] ?? collect($plan['steps'])->contains('blocked', true))
-                || collect($plan['steps'])->contains(fn ($step) => $step['type'] === 'unresolved_requirement' && ! ResidentJourney::manualPreparation($step))) {
-                throw ValidationException::withMessages(['journey' => 'Review the unresolved requirements before confirming this journey.']);
+            if ($plan['blocked']) {
+                throw ValidationException::withMessages(['journey' => 'Part of this roadmap is blocked. Review its acquisition steps.']);
             }
 
             if (collect($plan['steps'])->every(fn ($step) => $step['already_owned'] ?? false)) {
@@ -78,13 +77,18 @@ class ResidentJourneyController extends Controller
     {
         $user = $this->resident($request);
         $data = $request->validate([
-            'resolution' => ['required', 'array:key,set_id,type,id,way_id,reset'],
+            'resolution' => ['required', 'array:key,set_id,type,id,way_id,reset,item_id,qualifies,applies,unconfirm,evidence_id'],
             'resolution.key' => ['required', 'string', 'max:255'],
             'resolution.set_id' => ['sometimes', 'integer', 'min:1'],
             'resolution.type' => ['sometimes', 'in:government_id,document,manual'],
             'resolution.id' => ['sometimes', 'integer', 'min:1'],
             'resolution.way_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'resolution.reset' => ['sometimes', 'accepted'],
+            'resolution.item_id' => ['sometimes', 'integer', 'min:1'],
+            'resolution.evidence_id' => ['sometimes', 'integer', 'min:1'],
+            'resolution.qualifies' => ['sometimes', 'boolean'],
+            'resolution.applies' => ['sometimes', 'boolean'],
+            'resolution.unconfirm' => ['sometimes', 'accepted'],
             'user_id' => ['prohibited'], 'plan' => ['prohibited'],
             'completed_step_identities' => ['prohibited'],
         ]);
@@ -92,7 +96,7 @@ class ResidentJourneyController extends Controller
         return CatalogResidentReferences::transaction(function () use ($user, $journey, $planner, $data) {
             User::whereKey($user->id)->lockForUpdate()->firstOrFail();
             $saved = ResidentJourney::where('user_id', $user->id)->lockForUpdate()->findOrFail($journey);
-            $reset = ! empty($data['resolution']['reset']);
+            $reset = ! empty($data['resolution']['reset']) || ! empty($data['resolution']['unconfirm']);
             $step = $reset ? null : collect($saved->roadmapSteps())->first(fn ($step) => $step['type'] === 'unresolved_requirement'
                 && ($step['resolution_key'] ?? null) === $data['resolution']['key']);
             if (! $reset && ! $step) {
@@ -135,7 +139,9 @@ class ResidentJourneyController extends Controller
             $query = DB::table('resident_journey_completions')->where('resident_journey_id', $saved->id);
             if (($data['completed'] ?? true) === false) {
                 // Undoing one substep reopens its parent; undoing the parent resets its guide.
-                (clone $query)->whereIn('step_identity', $identity === $parent ? [$parent, ...$guides] : [$parent, $identity])->delete();
+                $undo = $identity === $parent && ($step['journey_version'] ?? 0) < 2
+                    ? [$parent, ...$guides] : [$parent, $identity];
+                (clone $query)->whereIn('step_identity', $undo)->delete();
                 return response()->json(['data' => $saved->present()]);
             }
             $completed = (clone $query)->pluck('step_identity')->all();
@@ -143,8 +149,12 @@ class ResidentJourneyController extends Controller
             if ($waiting && ! ($data['acknowledge_order'] ?? false)) {
                 throw ValidationException::withMessages(['step_identity' => 'Complete '.implode(', ', array_column($waiting, 'name')).' first.']);
             }
-            $add = $identity === $parent ? [$parent, ...$guides] : [$identity];
-            if ($guides && ! array_diff($guides, [...$completed, ...$add])) {
+            $explicitMilestone = ($step['journey_version'] ?? 0) >= 2;
+            if ($explicitMilestone && $identity === $parent && array_diff($guides, $completed)) {
+                throw ValidationException::withMessages(['step_identity' => 'Complete the individual guide steps before marking this application complete.']);
+            }
+            $add = ! $explicitMilestone && $identity === $parent ? [$parent, ...$guides] : [$identity];
+            if (! $explicitMilestone && $guides && ! array_diff($guides, [...$completed, ...$add])) {
                 $add[] = $parent;
             }
             foreach (array_unique($add) as $key) {

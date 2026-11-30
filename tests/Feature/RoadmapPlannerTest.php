@@ -164,10 +164,17 @@ it('derives the Passport to PSA Birth Certificate sequence from structured Requi
     $this->actingAs($resident);
     $payload = ['target_government_id_ids' => [55]];
     $plan = $this->postJson('/api/auth/roadmap-plan', $payload)->assertOk()->json('data');
-    expect(roadmapSteps($plan))->toBe(['document:28', 'government_id:55'])
+    $pending = $plan['steps'][0];
+    expect(roadmapSteps($plan))->toBe(['unresolved_requirement:'.$group->id, 'government_id:55'])
         ->and($plan['blocked'])->toBeFalse();
+    $chosen = $this->postJson('/api/auth/roadmap-plan', [...$payload, 'resolution' => [
+        'key' => $pending['resolution_key'], 'type' => 'document', 'id' => $birth->id, 'way_id' => $way->id,
+    ]])->assertOk()->json('data');
+    expect(roadmapSteps($chosen))->toBe(['document:28', 'unresolved_requirement:'.$group->id, 'government_id:55']);
     $resident->ownedDocuments()->attach($birth);
-    $owned = $this->postJson('/api/auth/roadmap-plan', $payload)->assertOk()->json('data');
+    $owned = $this->postJson('/api/auth/roadmap-plan', [...$payload, 'resolution' => [
+        'key' => $pending['resolution_key'], 'item_id' => $item->id, 'way_id' => $way->id,
+    ]])->assertOk()->json('data');
     expect(roadmapSteps($owned))->toBe(['government_id:55'])
         ->and($owned['steps'][0]['prerequisites'][0]['status'])->toBe('satisfied');
 });
