@@ -5,6 +5,7 @@ use App\Models\Barangay;
 use App\Models\GovernmentId;
 use App\Models\User;
 use App\Services\CatalogPrerequisites;
+use Illuminate\Support\Facades\DB;
 
 it('saves individual target guide progress and lets the resident undo it', function () {
     $resident = User::factory()->create();
@@ -23,6 +24,81 @@ it('saves individual target guide progress and lets the resident undo it', funct
     $this->putJson($path, ['step_identity' => $identity, 'completed' => false])->assertOk()->assertJsonPath('data.progress_percentage', 50);
     $this->putJson($path, ['step_identity' => 'government_id:'.$target->id.':guide:999999'])->assertUnprocessable();
     $this->actingAs($other)->putJson($path, ['step_identity' => $identity])->assertNotFound();
+});
+
+it('keeps guide progress history while a prerequisite is undone and restores it when completed again', function () {
+    $resident = User::factory()->create();
+    $target = GovernmentId::create(['name' => 'Passport']);
+    $document = Document::create(['name' => 'Birth certificate']);
+    $set = $target->requirementSets()->create(['application_type' => 'new', 'applicant_type' => 'all']);
+    $group = $set->groups()->create(['rule' => 'all', 'title' => 'Birth certificate']);
+    $way = $group->ways()->create(['required_count' => 1, 'qualification_type' => 'none']);
+    $item = $group->items()->make(['type' => 'document', 'document_id' => $document->id]);
+    $item->requirement_way_id = $way->id;
+    $item->save();
+    $guide = $set->applicationSteps()->create(['title' => 'Book appointment']);
+    $this->actingAs($resident);
+    $journey = $this->postJson('/api/auth/journeys', ['target_government_id_ids' => [$target->id]])->assertCreated()->json('data');
+    $path = '/api/auth/journeys/'.$journey['id'].'/completion';
+    $documentId = 'document:'.$document->id;
+    $guideId = 'government_id:'.$target->id.':guide:'.$guide->id;
+    $this->putJson($path, ['step_identity' => $guideId])->assertUnprocessable();
+    $this->putJson($path, ['step_identity' => $documentId])->assertOk();
+    $this->putJson($path, ['step_identity' => $guideId])->assertOk()->assertJsonPath('data.progress_percentage', 100);
+    $undone = $this->putJson($path, ['step_identity' => $documentId, 'completed' => false])->assertOk()->json('data');
+    expect($undone['progress_percentage'])->toBe(0)->and($undone['completed_step_identities'])->not->toContain($guideId);
+    $restored = $this->putJson($path, ['step_identity' => $documentId])->assertOk()->json('data');
+    expect($restored['progress_percentage'])->toBe(100)->and($restored['completed_step_identities'])->toContain($guideId);
+});
+
+it('tracks guide steps for an additional ID before unlocking the target', function () {
+    $resident = User::factory()->create();
+    $target = GovernmentId::create(['name' => 'Passport']);
+    $supporting = GovernmentId::create(['name' => 'Supporting ID']);
+    $supportingSet = $supporting->requirementSets()->create(['application_type' => 'new', 'applicant_type' => 'all']);
+    $first = $supportingSet->applicationSteps()->create(['title' => 'Prepare documents']);
+    $second = $supportingSet->applicationSteps()->create(['title' => 'Visit office']);
+    $set = $target->requirementSets()->create(['application_type' => 'new', 'applicant_type' => 'all']);
+    $group = $set->groups()->create(['rule' => 'all', 'title' => 'Valid ID']);
+    $way = $group->ways()->create(['required_count' => 1, 'qualification_type' => 'none']);
+    $item = $group->items()->make(['type' => 'government_id', 'government_id_id' => $supporting->id]);
+    $item->requirement_way_id = $way->id;
+    $item->save();
+    $this->actingAs($resident);
+    $journey = $this->postJson('/api/auth/journeys', ['target_government_id_ids' => [$target->id]])->assertCreated()->json('data');
+    $path = '/api/auth/journeys/'.$journey['id'].'/completion';
+    expect($journey['total_steps'])->toBe(3);
+    DB::table('resident_journey_completions')->insert(['resident_journey_id' => $journey['id'], 'step_identity' => 'government_id:'.$supporting->id, 'completed_at' => now()]);
+    $legacy = collect($this->getJson('/api/auth/journeys')->assertOk()->json('data'))->firstWhere('id', $journey['id']);
+    expect($legacy['total_steps'])->toBe(2)->and($legacy['completed_steps'])->toBe(1);
+    $this->putJson($path, ['step_identity' => 'government_id:'.$supporting->id, 'completed' => false])->assertOk()->assertJsonPath('data.total_steps', 3);
+    $this->putJson($path, ['step_identity' => 'government_id:'.$target->id])->assertUnprocessable();
+    $this->putJson($path, ['step_identity' => 'government_id:'.$supporting->id.':guide:'.$first->id])->assertOk();
+    $this->putJson($path, ['step_identity' => 'government_id:'.$supporting->id.':guide:'.$second->id])->assertOk();
+    $this->putJson($path, ['step_identity' => 'government_id:'.$target->id])->assertOk()->assertJsonPath('data.progress_percentage', 100);
+});
+
+it('allows any complete request method to finish a document without choosing a method', function () {
+    $resident = User::factory()->create();
+    $document = Document::create(['name' => 'Birth certificate']);
+    $online = $document->requirementSets()->create(['application_type' => 'new', 'applicant_type' => 'all', 'request_channel' => ['label' => 'Online']]);
+    $walkin = $document->requirementSets()->create(['application_type' => 'new', 'applicant_type' => 'all', 'request_channel' => ['label' => 'Walk-in']]);
+    $onlineFirst = $online->applicationSteps()->create(['title' => 'Order online']);
+    $onlineSecond = $online->applicationSteps()->create(['title' => 'Receive copy']);
+    $walkinStep = $walkin->applicationSteps()->create(['title' => 'Visit office']);
+    $this->actingAs($resident);
+    $journey = $this->postJson('/api/auth/journeys', ['target_document_ids' => [$document->id]])->assertCreated()->json('data');
+    expect($journey['total_steps'])->toBe(1)->and($journey['plan']['steps'][0]['request_method_guides'])->toHaveCount(2);
+    $path = '/api/auth/journeys/'.$journey['id'].'/completion';
+    $identity = fn ($set, $step) => 'document:'.$document->id.':method:'.$set->id.':guide:'.$step->id;
+    $this->putJson($path, ['step_identity' => $identity($online, $onlineFirst)])->assertOk()->assertJsonPath('data.progress_percentage', 0);
+    $this->putJson($path, ['step_identity' => $identity($online, $walkinStep)])->assertUnprocessable();
+    $this->putJson($path, ['step_identity' => $identity($walkin, $walkinStep)])->assertOk()->assertJsonPath('data.progress_percentage', 100);
+    $this->putJson($path, ['step_identity' => $identity($walkin, $walkinStep), 'completed' => false])->assertOk()->assertJsonPath('data.progress_percentage', 0);
+    $this->putJson($path, ['step_identity' => $identity($online, $onlineSecond)])->assertOk()->assertJsonPath('data.progress_percentage', 100);
+    $document->update(['research_metadata' => ['hidden_sections' => ['guide']]]);
+    $fresh = app(\App\Services\RoadmapPlanner::class)->build($resident, [], [$document->id]);
+    expect($fresh['steps'][0]['request_method_guides'])->toBe([]);
 });
 
 function inventoryDecisionGroup($target, array $items, int $count = 1): void
