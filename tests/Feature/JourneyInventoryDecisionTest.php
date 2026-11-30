@@ -6,6 +6,25 @@ use App\Models\GovernmentId;
 use App\Models\User;
 use App\Services\CatalogPrerequisites;
 
+it('saves individual target guide progress and lets the resident undo it', function () {
+    $resident = User::factory()->create();
+    $other = User::factory()->create();
+    $target = GovernmentId::create(['name' => 'Passport']);
+    $set = $target->requirementSets()->create(['application_type' => 'new', 'applicant_type' => 'all']);
+    $first = $set->applicationSteps()->create(['title' => 'Book appointment']);
+    $second = $set->applicationSteps()->create(['title' => 'Visit the office']);
+    $this->actingAs($resident);
+    $journey = $this->postJson('/api/auth/journeys', ['target_government_id_ids' => [$target->id]])->assertCreated()->json('data');
+    $path = '/api/auth/journeys/'.$journey['id'].'/completion';
+    $identity = 'government_id:'.$target->id.':guide:'.$first->id;
+    expect($journey['total_steps'])->toBe(2);
+    $this->putJson($path, ['step_identity' => $identity])->assertOk()->assertJsonPath('data.progress_percentage', 50);
+    $this->putJson($path, ['step_identity' => 'government_id:'.$target->id.':guide:'.$second->id])->assertOk()->assertJsonPath('data.progress_percentage', 100);
+    $this->putJson($path, ['step_identity' => $identity, 'completed' => false])->assertOk()->assertJsonPath('data.progress_percentage', 50);
+    $this->putJson($path, ['step_identity' => 'government_id:'.$target->id.':guide:999999'])->assertUnprocessable();
+    $this->actingAs($other)->putJson($path, ['step_identity' => $identity])->assertNotFound();
+});
+
 function inventoryDecisionGroup($target, array $items, int $count = 1): void
 {
     $set = $target->requirementSets()->create(['application_type' => 'new', 'applicant_type' => 'all']);

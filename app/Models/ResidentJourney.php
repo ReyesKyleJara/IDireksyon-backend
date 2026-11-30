@@ -65,6 +65,19 @@ class ResidentJourney extends Model
         return $step['type'] === 'unresolved_requirement' || self::actionable($step);
     }
 
+    /** Stable identities keep guide progress separate from catalog items. */
+    public static function guideIdentities(array $step): array
+    {
+        if (! ($step['selected'] ?? false) || ! self::actionable($step)) {
+            return [];
+        }
+
+        return array_values(array_map(
+            fn ($guide) => self::identity($step).':guide:'.$guide['id'],
+            array_filter($step['application_steps'] ?? [], fn ($guide) => isset($guide['id']))
+        ));
+    }
+
     /** Actionable steps this step still depends on. Unrelated steps can finish in any order. */
     public static function waitingOn(array $step, array $steps, array $completed): array
     {
@@ -114,6 +127,12 @@ class ResidentJourney extends Model
             }
         }
         $completed = array_values(array_unique($completed));
+        foreach ($plan['steps'] as $step) {
+            $guideIds = self::guideIdentities($step);
+            if ($guideIds !== [] && count(array_intersect($guideIds, $completed)) === count($guideIds)) {
+                $completed[] = self::identity($step);
+            }
+        }
         // Previously completed dependents become pending if their evidence is
         // removed or a confirmation is changed. Preserve history, not progress.
         do {
@@ -123,14 +142,27 @@ class ResidentJourney extends Model
                 return ! $step || self::waitingOn($step, $plan['steps'], $completed) === [];
             }));
         } while (count($completed) < $before);
+        foreach ($plan['steps'] as $step) {
+            if (self::waitingOn($step, $plan['steps'], $completed) !== []) {
+                $completed = array_values(array_diff($completed, self::guideIdentities($step)));
+            }
+        }
         $choices = collect($plan['steps'])->filter(fn ($step) => $step['type'] === 'unresolved_requirement' && ! self::manualPreparation($step))->map(self::identity(...))->all();
         // Old manual completion must never complete a newly restored choice.
         $completed = array_values(array_diff($completed, $choices));
         $steps = array_values(array_filter($plan['steps'], self::countsForProgress(...)));
-        $identities = array_map(self::identity(...), array_filter($steps, self::actionable(...)));
+        $identities = [];
+        $total = 0;
+        foreach ($steps as $step) {
+            $guideIds = self::guideIdentities($step);
+            $total += $guideIds === [] ? 1 : count($guideIds);
+            if (self::actionable($step)) {
+                array_push($identities, ...($guideIds ?: [self::identity($step)]));
+            }
+        }
         $count = count(array_intersect($identities, $completed));
-        $percentage = count($steps) ? (int) round(100 * $count / count($steps)) : 0;
-        if ($count < count($steps)) {
+        $percentage = $total ? (int) round(100 * $count / $total) : 0;
+        if ($count < $total) {
             $percentage = min(99, $percentage);
         }
 
@@ -139,10 +171,10 @@ class ResidentJourney extends Model
             'plan' => $plan,
             'completed_step_identities' => $completed,
             'completed_steps' => $count,
-            'total_steps' => count($steps),
+            'total_steps' => $total,
             'progress_percentage' => $percentage,
             // Set only when every step is done: the moment the last one finished.
-            'completed_at' => $count > 0 && $count === count($steps)
+            'completed_at' => $count > 0 && $count === $total
                 ? Carbon::parse($completedAt->only($identities)->max() ?? $this->updated_at)->toIso8601String()
                 : null,
         ];

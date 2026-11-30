@@ -181,11 +181,23 @@ class RoadmapPlanner
                     ->orderBy('id')
                     ->get() as $record
             ) {
+                $selectedPath = $selections['paths'][$type.':'.$record->id] ?? null;
+                $guideSet = $selectedPath !== null
+                    ? $record->requirementSets->firstWhere('id', $selectedPath)
+                    : ($record->requirementSets->count() === 1 ? $record->requirementSets->first() : null);
+                $hiddenSections = $record->research_metadata['hidden_sections'] ?? [];
+                $applicationSteps = $guideSet && ! in_array('guide', $hiddenSections, true)
+                    ? $guideSet->applicationSteps->map(fn ($step) => [
+                        ...$step->only(['id', 'title', 'short_description', 'type']),
+                        'blocks' => $step->blocks->map->only(['id', 'type', 'section_title', 'content'])->values()->all(),
+                    ])->values()->all()
+                    : [];
                 $catalog[$type.':'.$record->id] = [
                     'type' => $type,
                     'id' => $record->id,
                     '_inventory_declined' => ($inventoryDecisions[$type.':'.$record->id] ?? null) === false && isset($actualOwned[$type.':'.$record->id]),
                     'name' => CatalogEncoding::displayName($record),
+                    'application_steps' => $applicationSteps,
                     '_identity_option' => $type === 'government_id' && JourneyRequirements::isSuggestedIdentityCredential($record->name, $record->acronym, $record->category),
                     // Same CMS picture the ID Directory shows, so option cards can use it.
                     'image_url' => $record->image_url,
