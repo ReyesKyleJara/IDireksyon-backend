@@ -192,24 +192,12 @@ class RoadmapPlanner
                         'blocks' => $step->blocks->map->only(['id', 'type', 'section_title', 'content'])->values()->all(),
                     ])->values()->all()
                     : [];
-                $methodGuides = in_array('guide', $hiddenSections, true) ? [] : $record->requirementSets
-                    ->filter(fn ($set) => ResidentRequirements::isRequestMethod($set) && $set->applicationSteps->isNotEmpty())
-                    ->map(fn ($set) => [
-                        'id' => $set->id,
-                        'label' => $set->request_channel['label'] ?? $set->display_label,
-                        'steps' => $set->applicationSteps->map(fn ($step) => [
-                            ...$step->only(['id', 'title', 'short_description', 'type']),
-                            'blocks' => $step->blocks->map->only(['id', 'type', 'section_title', 'content'])->values()->all(),
-                        ])->values()->all(),
-                    ])->values()->all();
                 $catalog[$type.':'.$record->id] = [
                     'type' => $type,
                     'id' => $record->id,
                     '_inventory_declined' => ($inventoryDecisions[$type.':'.$record->id] ?? null) === false && isset($actualOwned[$type.':'.$record->id]),
                     'name' => CatalogEncoding::displayName($record),
                     'application_steps' => $applicationSteps,
-                    'request_method_guides' => $record->requirementSets->filter(fn ($set) => ResidentRequirements::isRequestMethod($set))->count() > 1 && $applicationSteps === [] ? $methodGuides : [],
-                    'track_supporting_guide' => true,
                     '_identity_option' => $type === 'government_id' && JourneyRequirements::isSuggestedIdentityCredential($record->name, $record->acronym, $record->category),
                     // Same CMS picture the ID Directory shows, so option cards can use it.
                     'image_url' => $record->image_url,

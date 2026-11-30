@@ -131,8 +131,6 @@ class ResidentJourneyController extends Controller
             $steps = $saved->roadmapSteps();
             $step = collect($steps)->first(fn ($step) => ResidentJourney::identity($step) === $data['step_identity']);
             $guideStep = collect($steps)->first(fn ($step) => in_array($data['step_identity'], ResidentJourney::guideIdentities($step), true));
-            $guideStep ??= collect($steps)->first(fn ($step) => collect(ResidentJourney::methodGuideIdentities($step))
-                ->contains(fn ($ids) => in_array($data['step_identity'], $ids, true)));
             $step ??= $guideStep;
             if (! $step || ! ResidentJourney::actionable($step)) {
                 throw ValidationException::withMessages(['step_identity' => 'This is not an actionable step in this journey.']);

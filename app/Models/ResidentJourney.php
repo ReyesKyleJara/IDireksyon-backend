@@ -68,11 +68,7 @@ class ResidentJourney extends Model
     /** Stable identities keep guide progress separate from catalog items. */
     public static function guideIdentities(array $step): array
     {
-        $supportingGuide = ($step['track_supporting_guide'] ?? false)
-            && ($step['type'] ?? null) === 'government_id'
-            && ! ($step['already_owned'] ?? false)
-            && (! ($step['inventory_available'] ?? false) || ($step['inventory_decision'] ?? null) === false);
-        if ((! ($step['selected'] ?? false) && ! $supportingGuide) || ! self::actionable($step)) {
+        if (! ($step['selected'] ?? false) || ! self::actionable($step)) {
             return [];
         }
 
@@ -80,22 +76,6 @@ class ResidentJourney extends Model
             fn ($guide) => self::identity($step).':guide:'.$guide['id'],
             array_filter($step['application_steps'] ?? [], fn ($guide) => isset($guide['id']))
         ));
-    }
-
-    /** Alternative request methods count as one item, completed by any full method. */
-    public static function methodGuideIdentities(array $step): array
-    {
-        if (! self::actionable($step) || self::guideIdentities($step) !== []) return [];
-        $methods = [];
-        foreach ($step['request_method_guides'] ?? [] as $method) {
-            if (! isset($method['id'])) continue;
-            $identities = [];
-            foreach ($method['steps'] ?? [] as $guide) {
-                if (isset($guide['id'])) $identities[] = self::identity($step).':method:'.$method['id'].':guide:'.$guide['id'];
-            }
-            if ($identities !== []) $methods[] = $identities;
-        }
-        return $methods;
     }
 
     /** Actionable steps this step still depends on. Unrelated steps can finish in any order. */
@@ -141,15 +121,6 @@ class ResidentJourney extends Model
         $completed = $completed->keys()->all();
         $plan = $this->currentPlan();
         $plan['steps'] = $this->withCatalogNotices($this->roadmapSteps($plan));
-        // An older journey may have recorded an entire supporting ID as done.
-        // Keep that completion intact until the resident explicitly undoes it.
-        foreach ($plan['steps'] as &$step) {
-            if (! ($step['selected'] ?? false) && ($step['type'] ?? null) === 'government_id'
-                && in_array(self::identity($step), $completed, true)) {
-                $step['track_supporting_guide'] = false;
-            }
-        }
-        unset($step);
         foreach ($plan['steps'] as $step) {
             if (($step['inventory_available'] ?? false) && ($step['inventory_decision'] ?? null) === true) {
                 $completed[] = self::identity($step);
@@ -161,14 +132,7 @@ class ResidentJourney extends Model
             if ($guideIds !== [] && count(array_intersect($guideIds, $completed)) === count($guideIds)) {
                 $completed[] = self::identity($step);
             }
-            foreach (self::methodGuideIdentities($step) as $methodIds) {
-                if (count(array_intersect($methodIds, $completed)) === count($methodIds)) {
-                    $completed[] = self::identity($step);
-                    break;
-                }
-            }
         }
-        $completed = array_values(array_unique($completed));
         // Previously completed dependents become pending if their evidence is
         // removed or a confirmation is changed. Preserve history, not progress.
         do {
@@ -181,9 +145,6 @@ class ResidentJourney extends Model
         foreach ($plan['steps'] as $step) {
             if (self::waitingOn($step, $plan['steps'], $completed) !== []) {
                 $completed = array_values(array_diff($completed, self::guideIdentities($step)));
-                foreach (self::methodGuideIdentities($step) as $methodIds) {
-                    $completed = array_values(array_diff($completed, $methodIds));
-                }
             }
         }
         $choices = collect($plan['steps'])->filter(fn ($step) => $step['type'] === 'unresolved_requirement' && ! self::manualPreparation($step))->map(self::identity(...))->all();
