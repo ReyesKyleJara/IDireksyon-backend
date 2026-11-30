@@ -235,6 +235,7 @@ class ResidentAuthController extends Controller
             /*
              * Save the resident's basic profile details.
              */
+            User::whereKey($user->id)->lockForUpdate()->firstOrFail();
             $user->fill([
                 'name' => trim($data['name']),
                 'date_of_birth' => $data['date_of_birth'],
@@ -247,6 +248,7 @@ class ResidentAuthController extends Controller
             // Items saved for a hidden record are kept, so they return when it is shown again.
             \App\Support\ResidentVisibility::syncOwned($user->ownedGovernmentIds(), $data['government_id_ids'], 'government_id');
             \App\Support\ResidentVisibility::syncOwned($user->ownedDocuments(), $data['document_ids'], 'document');
+            \App\Models\ResidentJourney::discardUnavailableInventoryDecisions($user);
 
             /*
              * Keep the legacy JSON fields synchronized temporarily.

@@ -41,9 +41,12 @@ class ResidentJourneyController extends Controller
             'user_id' => ['prohibited'],
             'completed_step_identities' => ['prohibited'],
             'plan' => ['prohibited'],
+            'inventory_decisions' => ['sometimes', 'array', 'max:100'],
+            'inventory_decisions.*' => ['boolean'],
         ]);
         $targets = $data['target_government_id_ids'] ?? [];
         $documents = $data['target_document_ids'] ?? [];
+        $decisions = $data['inventory_decisions'] ?? [];
         if ($targets === [] && $documents === []) {
             throw ValidationException::withMessages(['targets' => 'Choose at least one target.']);
         }
@@ -51,21 +54,17 @@ class ResidentJourneyController extends Controller
         sort($keys);
         $key = hash('sha256', json_encode($keys));
 
-        $journey = CatalogResidentReferences::transaction(function () use ($user, $planner, $targets, $documents, $key) {
+        $journey = CatalogResidentReferences::transaction(function () use ($user, $planner, $targets, $documents, $key, $decisions) {
             // Serialize concurrent confirmations of the same account's target set.
             User::whereKey($user->id)->lockForUpdate()->firstOrFail();
             $existing = ResidentJourney::where('user_id', $user->id)->where('journey_key', $key)->first();
             if ($existing) {
                 return $existing;
             }
-            $plan = $planner->build($user, $targets, $documents);
+            $plan = $planner->build($user, $targets, $documents, null, false, $decisions);
             if (($plan['blocked'] ?? collect($plan['steps'])->contains('blocked', true))
                 || collect($plan['steps'])->contains(fn ($step) => $step['type'] === 'unresolved_requirement' && ! ResidentJourney::manualPreparation($step))) {
                 throw ValidationException::withMessages(['journey' => 'Review the unresolved requirements before confirming this journey.']);
-            }
-
-            if (collect($plan['steps'])->every(fn ($step) => $step['already_owned'] ?? false)) {
-                throw ValidationException::withMessages(['journey' => 'You already have everything in this roadmap.']);
             }
 
             return ResidentJourney::create(['user_id' => $user->id, 'journey_key' => $key, 'plan' => $plan]);
@@ -101,7 +100,7 @@ class ResidentJourneyController extends Controller
             $resolution = ! $reset && ($step['resolution_ready'] ?? false) && count($data['resolution']) === 1
                 ? null : $data['resolution'];
             $plan = $planner->build($user, $saved->plan['target_government_id_ids'] ?? [],
-                $saved->plan['target_document_ids'] ?? [], $resolution);
+                $saved->plan['target_document_ids'] ?? [], $resolution, false, $saved->plan['inventory_decisions'] ?? []);
             if ($plan['blocked'] && ! $reset) {
                 throw ValidationException::withMessages(['resolution' => 'This option creates a blocked journey. Choose another accepted option.']);
             }
@@ -134,12 +133,13 @@ class ResidentJourneyController extends Controller
             if (! $step || ! ResidentJourney::actionable($step)) {
                 throw ValidationException::withMessages(['step_identity' => 'This is not an actionable step in this journey.']);
             }
-            $query = DB::table('resident_journey_completions')->where('resident_journey_id', $saved->id);
-            $completed = (clone $query)->pluck('step_identity')->all();
+            if (($step['inventory_available'] ?? false) && ($step['inventory_decision'] ?? null) === null) {
+                throw ValidationException::withMessages(['step_identity' => 'Choose whether to use the item in your Inventory first.']);
+            }
+            $completed = $saved->present()['completed_step_identities'];
             if (! in_array($data['step_identity'], $completed, true)) {
                 $waiting = ResidentJourney::waitingOn($step, $steps, $completed);
-                // The order is a suggestion: the resident may record what actually happened.
-                if ($waiting && ! ($data['acknowledge_order'] ?? false)) {
+                if ($waiting) {
                     throw ValidationException::withMessages(['step_identity' => 'Complete '.implode(', ', array_column($waiting, 'name')).' first.']);
                 }
                 DB::table('resident_journey_completions')->insert([
@@ -161,11 +161,37 @@ class ResidentJourneyController extends Controller
         return CatalogResidentReferences::transaction(function () use ($user, $journey, $planner) {
             User::whereKey($user->id)->lockForUpdate()->firstOrFail();
             $saved = ResidentJourney::where('user_id', $user->id)->lockForUpdate()->findOrFail($journey);
-            $plan = $planner->build($user, $saved->plan['target_government_id_ids'] ?? [], $saved->plan['target_document_ids'] ?? []);
+            $plan = $planner->build($user, $saved->plan['target_government_id_ids'] ?? [], $saved->plan['target_document_ids'] ?? [], null, false, $saved->plan['inventory_decisions'] ?? []);
             if ($plan['blocked']) {
                 throw ValidationException::withMessages(['journey' => 'Part of this Roadmap is currently unavailable. Check with the issuing agency.']);
             }
             $saved->forceFill(['plan' => $plan, 'updated_at' => now()])->save();
+
+            return response()->json(['data' => $saved->present()]);
+        });
+    }
+
+    /** Confirm or decline using an owned item for this journey only. */
+    public function inventoryDecision(Request $request, int $journey, RoadmapPlanner $planner): JsonResponse
+    {
+        $user = $this->resident($request);
+        $data = $request->validate([
+            'step_identity' => ['required', 'string', 'max:255'],
+            'use_inventory' => ['required', 'boolean'],
+            'user_id' => ['prohibited'],
+        ]);
+
+        return CatalogResidentReferences::transaction(function () use ($user, $journey, $planner, $data) {
+            User::whereKey($user->id)->lockForUpdate()->firstOrFail();
+            $saved = ResidentJourney::where('user_id', $user->id)->lockForUpdate()->findOrFail($journey);
+            $step = collect($saved->roadmapSteps())->first(fn ($row) => ResidentJourney::identity($row) === $data['step_identity']);
+            if (! $step || ! ($step['inventory_available'] ?? false)) {
+                throw ValidationException::withMessages(['step_identity' => 'This item is no longer available in your Inventory for this journey.']);
+            }
+            $decisions = $saved->plan['inventory_decisions'] ?? [];
+            $decisions[$data['step_identity']] = $data['use_inventory'];
+            $plan = $planner->build($user, $saved->plan['target_government_id_ids'] ?? [], $saved->plan['target_document_ids'] ?? [], null, false, $decisions);
+            $saved->update(['plan' => $plan]);
 
             return response()->json(['data' => $saved->present()]);
         });

@@ -48,7 +48,8 @@ it('resolves arbitrary targets from CMS links without using names or fixed catal
     expect(array_column($plan['steps'], 'name'))->toBe(['Evidence', 'Arbitrary target']);
     $resident->ownedDocuments()->attach($document);
     $plan = app(RoadmapPlanner::class)->build($resident, $target instanceof GovernmentId ? [$target->id] : [], $target instanceof Document ? [$target->id] : []);
-    expect(array_column($plan['steps'], 'name'))->toBe(['Arbitrary target']);
+    expect(array_column($plan['steps'], 'name'))->toBe(['Evidence', 'Arbitrary target'])
+        ->and($plan['steps'][0]['inventory_decision'])->toBeNull();
 })->with([[GovernmentId::class], [Document::class]]);
 
 it('validates the complete Passport case and persists choices without changing ownership or CMS content', function () {
@@ -87,7 +88,7 @@ it('validates the complete Passport case and persists choices without changing o
     $resident->ownedGovernmentIds()->attach($reference);
     $resident->ownedDocuments()->attach($birth);
     $owned = $this->postJson('/api/auth/roadmap-plan', $payload)->assertOk()->json('data');
-    expect(array_column($owned['steps'], 'name'))->toBe(['Philippine Passport']);
+    expect(array_column($owned['steps'], 'name'))->toContain('PSA Birth Certificate', 'Philippine Passport');
 });
 
 it('counts Choose N distinctly and never combines matches across OR ways', function () {
@@ -105,7 +106,7 @@ it('counts Choose N distinctly and never combines matches across OR ways', funct
     $pending = journeyPending($plan)[0];
     expect($pending['remaining_count'])->toBe(1)->and(array_column($pending['suggestions'], 'name'))->toBe(['B', 'D']);
     $chosen = $planner->build($resident, [], [$target->id], journeyChoose($pending, $pending['suggestions'][0]));
-    expect(journeyPending($chosen))->toBe([])->and(array_column($chosen['steps'], 'name'))->toBe(['B', 'Target']);
+    expect(journeyPending($chosen))->toBe([])->and(array_column($chosen['steps'], 'name'))->toBe(['A', 'B', 'Target']);
     $b->update(['guidance_mode' => 'informational_only']);
     $changed = $planner->build($resident, [], [$target->id]);
     expect(journeyPending($changed))->toHaveCount(1)->and(array_column($changed['steps'], 'name'))->not->toContain('B');
@@ -159,9 +160,9 @@ it('uses verifiable age conditions and leaves unknown conditions qualifications 
     journeyGroup($adult, [['items' => ['Printed form']]]);
     $resident->ownedDocuments()->attach($evidence);
     $plan = app(RoadmapPlanner::class)->build($resident, [$target->id]);
-    expect(array_column($plan['steps'], 'name'))->toBe(['Accepted evidence', 'Target'])
-        ->and($plan['steps'][0]['manual_preparation'])->toBeTrue()
-        ->and($plan['steps'][1]['prerequisite_readiness']['manual'])->toBe(3);
+    expect(array_column($plan['steps'], 'name'))->toBe(['Age evidence', 'Accepted evidence', 'Target'])
+        ->and($plan['steps'][1]['manual_preparation'])->toBeTrue()
+        ->and($plan['steps'][2]['prerequisite_readiness']['manual'])->toBe(3);
     $unknown = User::factory()->create(['date_of_birth' => null]);
     expect(journeyPending(app(RoadmapPlanner::class)->build($unknown, [$target->id]))[0]['kind'])->toBe('path');
 });
@@ -330,7 +331,7 @@ it('preserves an explicit saved non-roadmap alternative instead of replacing it 
     expect(DB::table('resident_journey_resolutions')->where('journey_key', hash('sha256', json_encode($keys)))->value('selections'))->toBe($saved);
 });
 
-it('leaves owned requirements out of the roadmap and satisfies choices from Inventory', function () {
+it('keeps relevant owned requirements visible for confirmation', function () {
     $c = mutualAlternativesCatalog();
     $resident = User::factory()->create();
     $resident->ownedDocuments()->attach($c['psa']);
@@ -338,7 +339,7 @@ it('leaves owned requirements out of the roadmap and satisfies choices from Inve
 
     $plan = app(RoadmapPlanner::class)->build($resident, [$c['passport']->id, $c['philsys']->id]);
     $names = array_column($plan['steps'], 'name');
-    expect($names)->not->toContain('PSA Birth Certificate')->not->toContain('MySSS Card')->not->toContain('Valid ID');
+    expect($names)->toContain('PSA Birth Certificate', 'MySSS Card')->not->toContain('Valid ID');
 });
 
 it('marks a selected target the resident owns instead of planning its acquisition', function () {
@@ -414,7 +415,7 @@ it('uses Inventory before an accepted shared roadmap acquisition', function () {
     $passport = collect($plan['steps'])->firstWhere('name', 'Philippine Passport');
     expect(journeyPending($plan))->toBe([])
         ->and(array_column($passport['prerequisites'], 'name'))->not->toContain('PhilSys National ID')
-        ->and(array_column($plan['steps'], 'name'))->not->toContain('MySSS Card');
+        ->and(array_column($plan['steps'], 'name'))->toContain('MySSS Card');
 });
 
 it('reuses arbitrary documents already acquired for another target and enforces completion order', function () {
@@ -448,7 +449,7 @@ it('combines owned and planned distinct items within a Choose N way', function (
     journeyGroup(journeySet($target), [['count' => 2, 'items' => [$owned, $planned, $planned, $unused]]]);
     $plan = app(RoadmapPlanner::class)->build($resident, [$target->id], [$planned->id]);
     expect(journeyPending($plan))->toBe([])
-        ->and(array_column($plan['steps'], 'name'))->toBe(['Planned proof', 'Choose two']);
+        ->and(array_column($plan['steps'], 'name'))->toBe(['Planned proof', 'Owned proof', 'Choose two']);
 });
 
 it('does not pool planned items across OR ways or count a duplicate twice', function () {
@@ -554,7 +555,7 @@ it('preserves the current PhilSys Birth Certificate plus manual-ID combination a
 
 });
 
-it('encodes any valid government ID and matches eligible Inventory without requiring manual confirmation', function (string $model, string $route) {
+it('encodes any valid government ID and requests confirmation for matching Inventory', function (string $model, string $route) {
     $resident = User::factory()->create();
     $target = $model::create(['name' => 'PhilHealth membership']);
     $nationalId = GovernmentId::create(['name' => 'Philippine Identification System (PhilSys National ID)']);
@@ -597,14 +598,17 @@ it('encodes any valid government ID and matches eligible Inventory without requi
 
     $resident->ownedGovernmentIds()->attach($nationalId);
     $plan = $build();
+    $targetStep = collect($plan['steps'])->firstWhere('name', 'PhilHealth membership');
     expect(journeyPending($plan))->toBe([])
-        ->and(data_get($plan, 'steps.0.prerequisites.0.status'))->toBe('satisfied')
-        ->and(data_get($plan, 'steps.0.prerequisites.0.name'))->toContain('Use your '.$nationalId->name, 'Photocopy');
+        ->and($targetStep['prerequisites'][0]['status'])->toBe('missing')
+        ->and($targetStep['prerequisites'][0]['submission_note'])->toContain($nationalId->name, 'Photocopy');
 
     $resident->ownedGovernmentIds()->detach($nationalId);
     $resident->ownedDocuments()->attach($birth);
-    expect(journeyPending($build()))->toBe([])
-        ->and(data_get($build(), 'steps.0.prerequisites.0.status'))->toBe('satisfied');
+    $plan = $build();
+    $targetStep = collect($plan['steps'])->firstWhere('name', 'PhilHealth membership');
+    expect(journeyPending($plan))->toBe([])
+        ->and($targetStep['prerequisites'][0]['status'])->toBe('missing');
 })->with([
     'government ID' => [GovernmentId::class, 'government-ids'],
     'document' => [Document::class, 'documents'],

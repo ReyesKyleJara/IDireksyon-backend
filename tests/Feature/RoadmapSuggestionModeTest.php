@@ -120,7 +120,8 @@ it('caps readiness below complete while requirements cannot be checked', functio
     modeGroup($set, ['Appear in person'], [], ['title' => 'Appearance']);
     $resident->ownedDocuments()->attach($paper);
 
-    expect(app(RoadmapPlanner::class)->build($resident, [$target->id])['steps'][0]['prerequisite_readiness']['percentage'])->toBe(99);
+    $plan = app(RoadmapPlanner::class)->build($resident, [$target->id]);
+    expect(collect($plan['steps'])->firstWhere('name', 'Target')['prerequisite_readiness']['percentage'])->toBe(0);
 });
 
 it('lets a resident change a saved path and keeps targets for deletion safety', function () {
@@ -187,14 +188,14 @@ function modeJourney(User $user): array
     return [$journey, $paper, $target, '/api/auth/journeys/'.$journey['id']];
 }
 
-it('warns about suggested order without blocking what the resident confirms', function () {
+it('keeps dependent steps locked until their prerequisites are completed', function () {
     $user = User::factory()->create();
     [, $paper, $target, $path] = modeJourney($user);
 
     $this->putJson($path.'/completion', ['step_identity' => 'government_id:'.$target->id])
         ->assertUnprocessable()->assertJsonPath('errors.step_identity.0', 'Complete Paper first.');
     $this->putJson($path.'/completion', ['step_identity' => 'government_id:'.$target->id, 'acknowledge_order' => true])
-        ->assertOk()->assertJsonPath('data.completed_steps', 1)->assertJsonPath('data.completed_at', null);
+        ->assertUnprocessable()->assertJsonPath('errors.step_identity.0', 'Complete Paper first.');
     $this->assertDatabaseCount('resident_documents', 0);
     $this->assertDatabaseCount('resident_government_ids', 0);
 });
@@ -203,7 +204,7 @@ it('undoes a completion without touching other steps or Inventory', function () 
     $user = User::factory()->create();
     [, $paper, $target, $path] = modeJourney($user);
     $user->ownedDocuments()->attach($paper);
-    $this->putJson($path.'/completion', ['step_identity' => 'document:'.$paper->id])->assertOk();
+    $this->putJson($path.'/inventory-decision', ['step_identity' => 'document:'.$paper->id, 'use_inventory' => true])->assertOk();
     $this->putJson($path.'/completion', ['step_identity' => 'government_id:'.$target->id])->assertOk()->assertJsonPath('data.progress_percentage', 100);
 
     $this->putJson($path.'/completion', ['step_identity' => 'government_id:'.$target->id, 'completed' => false])
@@ -218,7 +219,7 @@ it('removes only the selected Roadmap and its own progress and choices', functio
     $user->ownedDocuments()->attach($paper);
     $otherTarget = GovernmentId::create(['name' => 'Other']);
     $other = $this->postJson('/api/auth/journeys', ['target_government_id_ids' => [$otherTarget->id]])->assertCreated()->json('data');
-    $this->putJson($path.'/completion', ['step_identity' => 'document:'.$paper->id])->assertOk();
+    $this->putJson($path.'/inventory-decision', ['step_identity' => 'document:'.$paper->id, 'use_inventory' => true])->assertOk();
     $saved = ResidentJourney::find($journey['id']);
     DB::table('resident_journey_resolutions')->insert(['user_id' => $user->id, 'journey_key' => $saved->journey_key, 'selections' => '{"paths":{},"groups":{}}']);
     DB::table('resident_journey_resolutions')->insert(['user_id' => $user->id, 'journey_key' => ResidentJourney::find($other['id'])->journey_key, 'selections' => '{"paths":{},"groups":{}}']);

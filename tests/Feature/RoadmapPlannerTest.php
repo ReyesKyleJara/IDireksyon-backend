@@ -43,12 +43,13 @@ it('orders dependencies using catalog type and ID and updates from saved Invento
     expect($resident->ownedGovernmentIds()->count())->toBe(0)->and($resident->ownedDocuments()->count())->toBe(0);
     $this->putJson('/api/auth/inventory', ['government_id_ids' => [$c->id], 'document_ids' => [$unrelated->id]])->assertOk();
     $plan = $request();
-    expect(roadmapSteps($plan))->toBe(['document:'.$b->id, 'government_id:'.$a->id])
-        ->and($plan['steps'][0]['prerequisite_readiness']['percentage'])->toBe(100);
+    expect(roadmapSteps($plan))->toBe(['government_id:'.$c->id, 'document:'.$b->id, 'government_id:'.$a->id])
+        ->and($plan['steps'][0]['inventory_decision'])->toBeNull()
+        ->and($plan['steps'][1]['prerequisite_readiness']['percentage'])->toBe(0);
     $this->putJson('/api/auth/inventory', ['government_id_ids' => [$c->id], 'document_ids' => [$b->id]])->assertOk();
     $plan = $request();
-    expect(roadmapSteps($plan))->toBe(['government_id:'.$a->id])
-        ->and($plan['steps'][0]['prerequisite_readiness']['percentage'])->toBe(99);
+    expect(roadmapSteps($plan))->toBe(['document:'.$b->id, 'government_id:'.$a->id])
+        ->and($plan['steps'][1]['prerequisite_readiness']['percentage'])->toBe(0);
 });
 
 it('supports all edge types and deduplicates shared dependencies deterministically', function () {
@@ -70,7 +71,7 @@ it('supports all edge types and deduplicates shared dependencies deterministical
         ->and($planner->build($resident, [$a->id, $b->id]))->toBe($plan);
     $resident->ownedGovernmentIds()->attach($c);
     $plan = $planner->build($resident, [$a->id, $b->id]);
-    expect($plan['steps'][3]['prerequisite_readiness'])->toBe(['satisfied' => 1, 'total' => 2, 'percentage' => 50, 'manual' => 0]);
+    expect(collect($plan['steps'])->firstWhere('name', 'A')['prerequisite_readiness'])->toBe(['satisfied' => 0, 'total' => 2, 'percentage' => 0, 'manual' => 0]);
 });
 
 it('keeps unavailable dependencies visible and blocks their dependent paths', function (string $availability) {
@@ -168,6 +169,6 @@ it('derives the Passport to PSA Birth Certificate sequence from structured Requi
         ->and($plan['blocked'])->toBeFalse();
     $resident->ownedDocuments()->attach($birth);
     $owned = $this->postJson('/api/auth/roadmap-plan', $payload)->assertOk()->json('data');
-    expect(roadmapSteps($owned))->toBe(['government_id:55'])
-        ->and($owned['steps'][0]['prerequisites'][0]['status'])->toBe('satisfied');
+    expect(roadmapSteps($owned))->toBe(['document:28', 'government_id:55'])
+        ->and($owned['steps'][1]['prerequisites'][0]['status'])->toBe('missing');
 });

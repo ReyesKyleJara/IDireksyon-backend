@@ -13,9 +13,9 @@ use Illuminate\Validation\ValidationException;
 
 class RoadmapPlanner
 {
-    public function build(User $resident, array $targets, array $documentTargets = [], ?array $resolution = null, bool $startFresh = false): array
+    public function build(User $resident, array $targets, array $documentTargets = [], ?array $resolution = null, bool $startFresh = false, array $inventoryDecisions = []): array
     {
-        return CatalogResidentReferences::transaction(function () use ($resident, $targets, $documentTargets, $resolution, $startFresh) {
+        return CatalogResidentReferences::transaction(function () use ($resident, $targets, $documentTargets, $resolution, $startFresh, $inventoryDecisions) {
             $keys = [...array_map(fn ($id) => 'government_id:'.$id, $targets), ...array_map(fn ($id) => 'document:'.$id, $documentTargets)];
             sort($keys);
             $journeyKey = hash('sha256', json_encode($keys));
@@ -32,9 +32,9 @@ class RoadmapPlanner
                 $selections = $this->clearChoice($selections, $resolution['key']);
                 $this->saveSelections($resident, $journeyKey, $selections, $targets, $documentTargets);
 
-                return $this->compose($resident, $targets, $documentTargets, $selections);
+                return $this->compose($resident, $targets, $documentTargets, $selections, $inventoryDecisions);
             }
-            $plan = $this->compose($resident, $targets, $documentTargets, $selections);
+            $plan = $this->compose($resident, $targets, $documentTargets, $selections, $inventoryDecisions);
             if ($resolution === null) {
                 return $plan;
             }
@@ -56,7 +56,7 @@ class RoadmapPlanner
                 $items[] = $option['type'].':'.$option['id'];
                 $selections['groups'][$resolution['key']] = ['way_id' => $option['way_id'], 'items' => array_values(array_unique($items))];
             }
-            $plan = $this->compose($resident, $targets, $documentTargets, $selections);
+            $plan = $this->compose($resident, $targets, $documentTargets, $selections, $inventoryDecisions);
             $this->saveSelections($resident, $journeyKey, $selections, $targets, $documentTargets);
 
             return $plan;
@@ -116,6 +116,13 @@ class RoadmapPlanner
         }
         foreach ($selections['groups'] ?? [] as $key => $choice) {
             $owner = implode(':', array_slice(explode(':', $key), 0, 2));
+            $activeItems = array_fill_keys(array_map(
+                fn ($row) => ($row['type'] ?? '').':'.($row['id'] ?? ''),
+                $nodes[$owner]['prerequisites'] ?? [],
+            ), true);
+            if (! collect($choice['items'] ?? [])->contains(fn ($item) => str_starts_with($item, 'manual:') || isset($activeItems[$item]))) {
+                continue;
+            }
             $group = preg_match('/:group:(\d+)$/', $key, $match)
                 ? collect($checklists[$owner] ?? [])->flatMap(fn ($set) => $set['groups'])->firstWhere('id', (int) $match[1]) : null;
             $manualItems = collect($group['ways'] ?? [])->flatMap(fn ($way) => $way['items'])->keyBy(fn ($item) => 'manual:'.$item['id']);
@@ -129,7 +136,7 @@ class RoadmapPlanner
         return $choices;
     }
 
-    private function compose(User $resident, array $targets, array $documentTargets, array $selections): array
+    private function compose(User $resident, array $targets, array $documentTargets, array $selections, array $inventoryDecisions): array
     {
         $ownedIds = $resident->ownedGovernmentIds()
             ->pluck('government_ids.id')
@@ -138,6 +145,17 @@ class RoadmapPlanner
         $ownedDocuments = $resident->ownedDocuments()
             ->pluck('documents.id')
             ->all();
+
+        $actualOwned = array_fill_keys([
+            ...array_map(fn ($id) => 'government_id:'.$id, $ownedIds),
+            ...array_map(fn ($id) => 'document:'.$id, $ownedDocuments),
+        ], true);
+        $inventoryKeys = array_keys($actualOwned);
+        sort($inventoryKeys);
+        $inventoryRevision = hash('sha256', json_encode($inventoryKeys, JSON_THROW_ON_ERROR));
+        $inventoryDecisions = array_intersect_key($inventoryDecisions, $actualOwned);
+        $ownedIds = array_values(array_filter($ownedIds, fn ($id) => ($inventoryDecisions['government_id:'.$id] ?? null) !== false));
+        $ownedDocuments = array_values(array_filter($ownedDocuments, fn ($id) => ($inventoryDecisions['document:'.$id] ?? null) !== false));
 
         $status = app(PrerequisiteStatus::class);
 
@@ -166,6 +184,7 @@ class RoadmapPlanner
                 $catalog[$type.':'.$record->id] = [
                     'type' => $type,
                     'id' => $record->id,
+                    '_inventory_declined' => ($inventoryDecisions[$type.':'.$record->id] ?? null) === false && isset($actualOwned[$type.':'.$record->id]),
                     'name' => CatalogEncoding::displayName($record),
                     '_identity_option' => $type === 'government_id' && JourneyRequirements::isSuggestedIdentityCredential($record->name, $record->acronym, $record->category),
                     // Same CMS picture the ID Directory shows, so option cards can use it.
@@ -278,6 +297,20 @@ class RoadmapPlanner
         $this->reuseRoadmapRequirements($catalog, $checklists, $selected, $owned, $age, $selections);
         $included = $this->includedKeys(array_keys($selected), $catalog, $owned);
 
+        // Inventory is evidence, not completion. Keep linked evidence in the
+        // dependency graph until the resident confirms its use for this journey.
+        foreach ($catalog as &$record) {
+            foreach ($record['prerequisites'] as &$row) {
+                $identity = ($row['type'] ?? '').':'.($row['id'] ?? '');
+                if (($row['status'] ?? null) === 'satisfied' && isset($owned[$identity])) {
+                    $row['status'] = ($inventoryDecisions[$identity] ?? null) === true ? 'satisfied' : 'missing';
+                    $row['inventory_evidence'] = true;
+                }
+            }
+            unset($row);
+        }
+        unset($record);
+
         $visit = function (
             string $key,
             int $depth = 0
@@ -289,6 +322,8 @@ class RoadmapPlanner
             $catalog,
             $selected,
             $owned,
+            $actualOwned,
+            $inventoryDecisions,
             $included,
             $checklists,
             $age,
@@ -320,16 +355,18 @@ class RoadmapPlanner
 
             // A selected item the resident already holds is shown as owned, not
             // acquired, so it adds no step and pulls in none of its requirements.
-            if (isset($selected[$key], $owned[$key])) {
+            if (isset($owned[$key])) {
                 $nodes[$key] = [
                     ...$record,
-                    'selected' => true,
+                    'selected' => isset($selected[$key]),
                     'already_owned' => true,
+                    'inventory_available' => true,
+                    'inventory_decision' => $inventoryDecisions[$key] ?? null,
                     'blocked' => false,
                     'issues' => [],
                     'prerequisite_readiness' => $status->readiness($record['prerequisites']),
                 ];
-                unset($nodes[$key]['pending'], $nodes[$key]['_option_facts']);
+                unset($nodes[$key]['pending'], $nodes[$key]['_option_facts'], $nodes[$key]['_inventory_declined']);
                 $states[$key] = 'done';
                 $ordered[] = $key;
 
@@ -365,6 +402,8 @@ class RoadmapPlanner
             $nodes[$key] = [
                 ...$record,
                 'selected' => isset($selected[$key]),
+                'inventory_available' => isset($actualOwned[$key]),
+                'inventory_decision' => $inventoryDecisions[$key] ?? null,
                 'blocked' => (bool) $issues,
                 'issues' => $issues,
                 'guidance_incomplete' => ! ($record['_option_facts']['researched'] ?? false),
@@ -377,7 +416,7 @@ class RoadmapPlanner
 
                 if (
                     ! in_array($row['type'], ['government_id', 'document'], true)
-                    || $row['status'] !== 'missing'
+                    || ($row['status'] !== 'missing' && ! ($row['inventory_evidence'] ?? false))
                     || $depth >= 256
                 ) {
                     continue;
@@ -385,7 +424,7 @@ class RoadmapPlanner
 
                 $dependency = $row['type'].':'.$row['id'];
 
-                if (($row['resolution'] ?? null) === 'reference_only') {
+                if (($row['resolution'] ?? null) === 'reference_only' && ! isset($owned[$dependency])) {
                     // A reference prerequisite remains required, but is not an acquisition step.
                     if (
                         ! in_array(
@@ -450,7 +489,7 @@ class RoadmapPlanner
                 ];
                 $ordered[] = $pendingKey;
             }
-            unset($nodes[$key]['pending'], $nodes[$key]['_option_facts']);
+            unset($nodes[$key]['pending'], $nodes[$key]['_option_facts'], $nodes[$key]['_inventory_declined']);
             $nodes[$key]['prerequisite_readiness'] =
                 $status->readiness($record['prerequisites']);
 
@@ -467,10 +506,63 @@ class RoadmapPlanner
             $visit($key);
         }
 
+        // Keep a declined inventory alternative reviewable even if the user
+        // chooses another acceptable route. It is not an acquisition step.
+        foreach ($inventoryDecisions as $key => $decision) {
+            if ($decision !== false || ! isset($actualOwned[$key], $catalog[$key]) || isset($nodes[$key])) {
+                continue;
+            }
+            $relevant = false;
+            foreach ($nodes as $owner => $node) {
+                if (($node['optional_inventory'] ?? false) || ($node['already_owned'] ?? false)) {
+                    continue;
+                }
+                $sets = array_values(array_filter($checklists[$owner] ?? [], fn ($set) => $requirements->audience($set, $age) !== false));
+                $chosenSet = $selections['paths'][$owner] ?? null;
+                if ($chosenSet !== null) {
+                    $sets = array_values(array_filter($sets, fn ($set) => $set['id'] === $chosenSet));
+                } elseif (count($sets) !== 1 || $requirements->audience($sets[0], $age) !== true) {
+                    $sets = [];
+                }
+                foreach ($sets as $set) {
+                    foreach ($set['groups'] as $group) {
+                        if ($group['condition_type'] !== 'always' &&
+                            ! ($group['condition_type'] === 'below_18' && $age !== null && $age < 18)) {
+                            continue;
+                        }
+                        foreach ($group['ways'] as $way) {
+                            foreach ($way['items'] as $item) {
+                                if (JourneyRequirements::itemKey($item) === $key ||
+                                    ($item['type'] === 'any_valid_id' && ($catalog[$key]['_identity_option'] ?? false))) {
+                                    $relevant = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (! $relevant) {
+                continue;
+            }
+            $nodes[$key] = [...$catalog[$key], 'selected' => false, 'already_owned' => false,
+                'inventory_available' => true, 'inventory_decision' => false, 'optional_inventory' => true,
+                'blocked' => false, 'issues' => [], 'prerequisites' => [],
+                'prerequisite_readiness' => ['satisfied' => 0, 'total' => 0, 'percentage' => null, 'manual' => 0]];
+            unset($nodes[$key]['pending'], $nodes[$key]['_option_facts'], $nodes[$key]['_inventory_declined']);
+            array_unshift($ordered, $key);
+        }
+
         $steps = array_map(
             fn ($key) => $nodes[$key],
             $ordered
         );
+        $relevantInventory = [];
+        foreach ($steps as $step) {
+            if (($step['inventory_available'] ?? false) && in_array($step['type'], ['government_id', 'document'], true)) {
+                $relevantInventory[$step['type'].':'.$step['id']] = true;
+            }
+        }
+        $inventoryDecisions = array_intersect_key($inventoryDecisions, $relevantInventory);
 
         return [
             'target_government_id_ids' => array_values($targets),
@@ -480,6 +572,8 @@ class RoadmapPlanner
                 fn ($step) => $step['blocked']
             ),
             'steps' => $steps,
+            'inventory_decisions' => $inventoryDecisions,
+            'inventory_revision' => $inventoryRevision,
             'saved_choices' => $this->savedChoices($selections, $nodes, $catalog, $checklists),
         ];
     }

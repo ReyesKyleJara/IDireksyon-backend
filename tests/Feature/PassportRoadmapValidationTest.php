@@ -61,16 +61,17 @@ it('sequences first-time adult evidence without procedural acquisition steps', f
         ->and($rows->where('manual_kind', 'conditional')->count())->toBe(3);
 });
 
-it('removes PSA once owned and never auto-satisfies identity from an owned accepted ID', function () {
+it('keeps owned PSA and ID visible while asking for identity qualification', function () {
     $passport = passportCatalog();
     $resident = passportAdult();
     $resident->ownedDocuments()->attach(Document::where('name', 'PSA Birth Certificate')->first());
     $resident->ownedGovernmentIds()->attach(GovernmentId::where('name', 'PhilSys National ID')->first());
     $plan = passportPlan($resident, $passport);
 
-    expect(array_column($plan['steps'], 'name'))->toBe(['Proof of identity — choose one accepted item', 'Philippine Passport (ePassport)'])
-        ->and($plan['steps'][0]['manual_preparation'])->toBeTrue()
-        ->and($plan['steps'][0]['confirmation']['owned_names'])->toBe(['PhilSys National ID']);
+    $pending = collect($plan['steps'])->firstWhere('type', 'unresolved_requirement');
+    expect(array_column($plan['steps'], 'name'))->toContain('PSA Birth Certificate', 'PhilSys National ID', 'Philippine Passport (ePassport)')
+        ->and($pending['manual_preparation'])->toBeTrue()
+        ->and($pending['confirmation']['owned_names'])->toBe(['PhilSys National ID']);
 });
 
 it('offers one confirmation for several owned accepted IDs and removes it when Inventory changes', function () {
@@ -79,8 +80,9 @@ it('offers one confirmation for several owned accepted IDs and removes it when I
     $philsys = GovernmentId::where('name', 'PhilSys National ID')->first();
     $resident->ownedGovernmentIds()->attach([$philsys->id, GovernmentId::where('name', 'UMID')->first()->id]);
     $plan = passportPlan($resident, $passport);
+    $pending = collect($plan['steps'])->firstWhere('type', 'unresolved_requirement');
     expect(collect($plan['steps'])->where('type', 'unresolved_requirement')->count())->toBe(1)
-        ->and($plan['steps'][1]['confirmation']['owned_names'] ?? $plan['steps'][0]['confirmation']['owned_names'])->toHaveCount(2);
+        ->and($pending['confirmation']['owned_names'])->toHaveCount(2);
 
     $resident->ownedGovernmentIds()->detach();
     $identity = collect(app(RoadmapPlanner::class)->build($resident, [$passport->id])['steps'])->firstWhere('type', 'unresolved_requirement');
