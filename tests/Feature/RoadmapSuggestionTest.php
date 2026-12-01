@@ -131,8 +131,10 @@ it('evaluates an accepted candidate alternative using shared Roadmap evidence wi
         ->and(DB::table('resident_journey_resolutions')->count())->toBe(0);
     $chosen = $planner->build($resident, [$target->id, $otherTarget->id], [$shared->id], suggestionChoose($pending, $option));
     $pending = collect($chosen['steps'])->firstWhere('owner_key', 'government_id:'.$candidate->id);
-    $option = collect($pending['suggestions'])->firstWhere('id', $shared->id);
-    $chosen = $planner->build($resident, [$target->id, $otherTarget->id], [$shared->id], suggestionChoose($pending, $option));
+    $way = $pending['accepted_ways'][0];
+    $chosen = $planner->build($resident, [$target->id, $otherTarget->id], [$shared->id], [
+        'key' => $pending['resolution_key'], 'choose_way' => true, 'way_id' => $way['way_id'],
+    ]);
     $names = array_column($chosen['steps'], 'name');
     expect($names)->toContain('Flexible accepted ID')->not->toContain('Other supporting document')
         ->and(array_count_values($names)['Shared supporting document'])->toBe(1)
@@ -144,7 +146,7 @@ it('does not describe a further unresolved ID choice as requiring no additional 
     $resident = User::factory()->create();
     $target = GovernmentId::create(['name' => 'Target']);
     $paradox = GovernmentId::create(['name' => 'Fast unresolved identity route', 'processing_time' => 'Same day']);
-    $starter = Document::create(['name' => 'Direct supporting document', 'processing_time' => '10 days', 'application_process' => 'Documented steps']);
+    $starter = GovernmentId::create(['name' => 'Direct supporting document', 'processing_time' => '10 days', 'application_process' => 'Documented steps']);
     $first = GovernmentId::create(['name' => 'First additional ID']);
     $second = GovernmentId::create(['name' => 'Second additional ID']);
     suggestionGroup(suggestionSet($target), [['items' => [$paradox, $starter]]]);
@@ -160,9 +162,9 @@ it('excludes an impossible indirect alternative cycle instead of presenting it a
     $resident = User::factory()->create();
     $target = GovernmentId::create(['name' => 'Dependent target']);
     $cyclic = GovernmentId::create(['name' => 'Circular candidate']);
-    $support = Document::create(['name' => 'Circular supporting document']);
+    $support = GovernmentId::create(['name' => 'Circular supporting document']);
     $unavailable = GovernmentId::create(['name' => 'Unavailable exit', 'application_availability' => 'temporarily_unavailable']);
-    $valid = Document::create(['name' => 'Independent accepted document']);
+    $valid = GovernmentId::create(['name' => 'Independent accepted document']);
     suggestionGroup(suggestionSet($target), [['items' => [$cyclic, $valid]]]);
     suggestionGroup(suggestionSet($cyclic), [['items' => [$support]]]);
     suggestionGroup(suggestionSet($support), [['items' => [$target, $unavailable]]]);
@@ -173,8 +175,8 @@ it('excludes an impossible indirect alternative cycle instead of presenting it a
 it('does not invent processing-time or cost comparisons when the CMS facts are unknown', function () {
     $resident = User::factory()->create();
     $target = GovernmentId::create(['name' => 'Target']);
-    $a = Document::create(['name' => 'A option', 'processing_time' => 'Varies']);
-    $b = Document::create(['name' => 'B option']);
+    $a = GovernmentId::create(['name' => 'A option', 'processing_time' => 'Varies']);
+    $b = GovernmentId::create(['name' => 'B option']);
     suggestionGroup(suggestionSet($target), [['items' => [$a, $b]]]);
     $options = suggestionPending(app(RoadmapPlanner::class)->build($resident, [$target->id]))['suggestions'];
     foreach ($options as $option) {
@@ -187,8 +189,8 @@ it('does not invent processing-time or cost comparisons when the CMS facts are u
 it('uses shorter known processing time before lower known cost when practical requirements tie', function () {
     $resident = User::factory()->create();
     $target = GovernmentId::create(['name' => 'Target']);
-    $slow = Document::create(['name' => 'Cheap slow option', 'processing_time' => '10 days', 'application_process' => 'Documented steps']);
-    $fast = Document::create(['name' => 'Costly fast option', 'processing_time' => '2 days', 'application_process' => 'Documented steps']);
+    $slow = GovernmentId::create(['name' => 'Cheap slow option', 'processing_time' => '10 days', 'application_process' => 'Documented steps']);
+    $fast = GovernmentId::create(['name' => 'Costly fast option', 'processing_time' => '2 days', 'application_process' => 'Documented steps']);
     suggestionFee($slow, 10);
     suggestionFee($fast, 100);
     suggestionGroup(suggestionSet($target), [['items' => [$slow, $fast]]]);
@@ -200,9 +202,9 @@ it('uses shorter known processing time before lower known cost when practical re
 it('uses lower known same-currency cost as a tie-break without treating an unknown cost as free', function () {
     $resident = User::factory()->create();
     $target = GovernmentId::create(['name' => 'Target']);
-    $expensive = Document::create(['name' => 'A expensive option', 'processing_time' => '3 days', 'application_process' => 'Documented steps']);
-    $cheap = Document::create(['name' => 'Z cheaper option', 'processing_time' => '3 days', 'application_process' => 'Documented steps']);
-    $unknown = Document::create(['name' => 'B unknown fee option', 'processing_time' => '3 days', 'application_process' => 'Documented steps']);
+    $expensive = GovernmentId::create(['name' => 'A expensive option', 'processing_time' => '3 days', 'application_process' => 'Documented steps']);
+    $cheap = GovernmentId::create(['name' => 'Z cheaper option', 'processing_time' => '3 days', 'application_process' => 'Documented steps']);
+    $unknown = GovernmentId::create(['name' => 'B unknown fee option', 'processing_time' => '3 days', 'application_process' => 'Documented steps']);
     suggestionFee($expensive, 100);
     suggestionFee($cheap, 50);
     suggestionGroup(suggestionSet($target), [['items' => [$expensive, $unknown, $cheap]]]);
@@ -219,8 +221,8 @@ it('uses lower known same-currency cost as a tie-break without treating an unkno
 it('uses the presence of applicable guided instructions only after time and cost tie', function () {
     $resident = User::factory()->create();
     $target = GovernmentId::create(['name' => 'Target']);
-    $withoutGuide = Document::create(['name' => 'A incomplete flow', 'processing_time' => '3 days']);
-    $withGuide = Document::create(['name' => 'Z guided flow', 'processing_time' => '3 days']);
+    $withoutGuide = GovernmentId::create(['name' => 'A incomplete flow', 'processing_time' => '3 days']);
+    $withGuide = GovernmentId::create(['name' => 'Z guided flow', 'processing_time' => '3 days']);
     suggestionFee($withoutGuide, 50);
     suggestionFee($withGuide, 50);
     suggestionSet($withoutGuide);
@@ -237,7 +239,7 @@ it('retains a valid fourth option and adds its acquisition only after approval',
     $target = GovernmentId::create(['name' => 'Target']);
     $accepted = [];
     foreach (range(1, 4) as $days) {
-        $accepted[] = Document::create(['name' => 'Accepted option '.$days, 'processing_time' => $days.' days', 'application_process' => 'Documented steps']);
+        $accepted[] = GovernmentId::create(['name' => 'Accepted option '.$days, 'processing_time' => $days.' days', 'application_process' => 'Documented steps']);
     }
     suggestionGroup(suggestionSet($target), [['items' => $accepted]]);
     $before = suggestionSnapshot();
@@ -284,8 +286,8 @@ it('does not treat an unavailable or informational linked ID as a manual escape 
     $target = GovernmentId::create(['name' => 'Dependent target']);
     $candidate = GovernmentId::create(['name' => 'Incomplete circular candidate']);
     $unavailable = GovernmentId::create(['name' => 'Unusable linked ID', ...$attributes]);
-    $safeDocument = Document::create(['name' => 'Available half of a combination']);
-    $fallback = Document::create(['name' => 'Independent accepted document']);
+    $safeDocument = GovernmentId::create(['name' => 'Available half of a combination']);
+    $fallback = GovernmentId::create(['name' => 'Independent accepted document']);
     suggestionGroup(suggestionSet($target), [['items' => [$candidate, $fallback]]]);
     suggestionGroup(suggestionSet($candidate), [
         ['count' => 2, 'items' => [$safeDocument, $unavailable]],
@@ -302,7 +304,7 @@ it('excludes an accepted candidate when every encoded application path loops bac
     $resident = User::factory()->create();
     $target = GovernmentId::create(['name' => 'Dependent target']);
     $candidate = GovernmentId::create(['name' => 'All paths are circular']);
-    $safe = Document::create(['name' => 'Independent accepted document']);
+    $safe = GovernmentId::create(['name' => 'Independent accepted document']);
     suggestionGroup(suggestionSet($target), [['items' => [$candidate, $safe]]]);
     suggestionGroup(suggestionSet($candidate, ['application_type' => 'new']), [['items' => [$target]]]);
     suggestionGroup(suggestionSet($candidate, ['application_type' => 'renewal']), [['items' => [$target]]]);
@@ -337,8 +339,8 @@ it('does not advertise a partial accepted combination as needing no additional I
     $resident = User::factory()->create();
     $target = GovernmentId::create(['name' => 'Target']);
     $other = GovernmentId::create(['name' => 'Other target']);
-    $shared = Document::create(['name' => 'Shared evidence', 'processing_time' => '1 day']);
-    $complete = Document::create(['name' => 'Complete accepted option', 'processing_time' => '3 days']);
+    $shared = GovernmentId::create(['name' => 'Shared evidence', 'processing_time' => '1 day']);
+    $complete = GovernmentId::create(['name' => 'Complete accepted option', 'processing_time' => '3 days']);
     suggestionFee($shared, 10);
     suggestionGroup(suggestionSet($other), [['items' => [$shared]]]);
     suggestionGroup(suggestionSet($target), [
@@ -358,10 +360,10 @@ it('does not advertise a partial accepted combination as needing no additional I
 it('shortlists distinct acquisitions while retaining alternative combinations for the same record', function () {
     $resident = User::factory()->create();
     $target = GovernmentId::create(['name' => 'Target']);
-    $a = Document::create(['name' => 'A', 'application_process' => 'Documented steps']);
-    $b = Document::create(['name' => 'B', 'application_process' => 'Documented steps']);
-    $c = Document::create(['name' => 'C', 'application_process' => 'Documented steps']);
-    $d = Document::create(['name' => 'D', 'application_process' => 'Documented steps']);
+    $a = GovernmentId::create(['name' => 'A', 'application_process' => 'Documented steps']);
+    $b = GovernmentId::create(['name' => 'B', 'application_process' => 'Documented steps']);
+    $c = GovernmentId::create(['name' => 'C', 'application_process' => 'Documented steps']);
+    $d = GovernmentId::create(['name' => 'D', 'application_process' => 'Documented steps']);
     suggestionGroup(suggestionSet($target), [
         ['items' => [$a, $b, $c, $d]], ['items' => [$a, $b]],
     ]);

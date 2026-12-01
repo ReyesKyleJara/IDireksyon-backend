@@ -86,6 +86,7 @@ class ResidentJourney extends Model
 
     private static function preparationFinished(array $step, array $completed): bool
     {
+        if ($step['requires_evidence_confirmation'] ?? false) return false;
         if (($step['preparation_status'] ?? null) === 'planned') {
             return ! array_diff($step['planned_dependencies'], $completed);
         }
@@ -95,6 +96,10 @@ class ResidentJourney extends Model
 
     private static function presentPreparation(array $group, array $completed): array
     {
+        if (($group['preparation_status'] ?? null) === 'not_applicable') {
+            return $group;
+        }
+
         foreach ($group['accepted_ways'] as &$way) {
             foreach ($way['items'] as &$item) {
                 $planned = $item['planned_identity'] ?? null;
@@ -113,7 +118,30 @@ class ResidentJourney extends Model
             $group['message'] = 'Complete the planned acquisition to prepare this requirement.';
         }
 
+        if ($group['requires_evidence_confirmation'] ?? false) {
+            $way = collect($group['accepted_ways'])->firstWhere('selected', true);
+            $group['preparation_items'] = $way['items'] ?? [];
+            $confirmed = collect($group['preparation_items'])->filter(fn ($item) => $item['confirmed'] ?? false);
+            $prepared = $confirmed->map(fn ($item) => $item['evidence_identity'] ?? \App\Services\JourneyRequirements::itemKey($item) ?? 'item:'.$item['item_id'])->unique()->count();
+            if (($way['qualification_label'] ?? null) !== null
+                && ($way['qualification_scope'] ?? null) === 'at_least_one'
+                && ! $confirmed->contains(fn ($item) => $item['meets_qualification'] ?? false)) {
+                $prepared = min($prepared, max(0, ($group['required_count'] ?? 1) - 1));
+            }
+            $group['prepared_count'] = min($group['required_count'] ?? 1, $prepared);
+            if ($group['prepared_count'] < ($group['required_count'] ?? 1)) {
+                $group['preparation_status'] = 'pending';
+            }
+        }
         return $group;
+    }
+
+    private static function preparationCounts(array $group, array $completed): array
+    {
+        if (($group['preparation_status'] ?? null) === 'not_applicable') return [0, 0];
+        $current = isset($group['accepted_ways']) ? self::presentPreparation($group, $completed) : $group;
+
+        return [max(1, $current['required_count'] ?? 1), $current['prepared_count'] ?? 0];
     }
 
     public function present(): array
@@ -154,6 +182,44 @@ class ResidentJourney extends Model
                 $count += count($confirmed) + count(array_intersect($guides, $completed));
             }
             unset($step);
+        }
+        if (($plan['journey_version'] ?? 0) >= 3) {
+            $count = $total = 0;
+            foreach ($plan['steps'] as &$step) {
+                if ($step['type'] === 'unresolved_requirement') {
+                    [$required, $prepared] = self::preparationCounts($step, $completed);
+                    $total += $required;
+                    $count += $prepared;
+                    continue;
+                }
+                if (! self::actionable($step)) {
+                    if ($step['blocked'] ?? false) $total++;
+                    continue;
+                }
+                $guides = self::guideIdentities($step);
+                $total += 1 + count($guides);
+                $count += (int) in_array(self::identity($step), $completed, true) + count(array_intersect($guides, $completed));
+                foreach ($step['confirmed_preparation'] ?? [] as $group) {
+                    [$required, $prepared] = self::preparationCounts($group, $completed);
+                    $total += $required;
+                    $count += $prepared;
+                }
+            }
+            unset($step);
+        }
+        if (($plan['journey_version'] ?? 0) >= 3) {
+            foreach ($plan['steps'] as &$owner) {
+                if ($owner['type'] === 'unresolved_requirement') continue;
+                $groups = array_filter($plan['steps'], fn ($group) => $group['type'] === 'unresolved_requirement'
+                    && ($group['kind'] ?? null) === 'requirement' && ($group['owner_key'] ?? null) === self::identity($owner));
+                $counts = array_map(fn ($group) => self::preparationCounts($group, $completed),
+                    [...$groups, ...($owner['confirmed_preparation'] ?? [])]);
+                $required = array_sum(array_column($counts, 0));
+                $prepared = array_sum(array_column($counts, 1));
+                $owner['preparation_readiness'] = ['prepared' => $prepared, 'total' => $required,
+                    'percentage' => $required ? (int) floor(100 * $prepared / $required) : null];
+            }
+            unset($owner);
         }
         $percentage = $total ? (int) round(100 * $count / $total) : 0;
         if ($count < $total) {

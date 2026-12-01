@@ -57,9 +57,9 @@ class RoadmapPlanner
                 if (! isset($choice['confirmed'][$confirmation]) && ! in_array($legacy, $choice['items'] ?? [], true)) {
                     throw ValidationException::withMessages(['resolution' => 'This item is no longer confirmed. Reload your Roadmap.']);
                 }
-                unset($choice['confirmed'][$confirmation]);
+                unset($choice['confirmed'][$confirmation], $choice['copy_answers'][$confirmation]);
                 $choice['items'] = array_values(array_diff($choice['items'] ?? [], [$legacy]));
-                if (empty($choice['items']) && empty($choice['confirmed']) && ! array_key_exists('applies', $choice)) {
+                if (empty($choice['items']) && empty($choice['confirmed']) && ! array_key_exists('applies', $choice) && ! ($choice['way_selected'] ?? false)) {
                     unset($selections['groups'][$key]);
                 } else {
                     $selections['groups'][$key] = $choice;
@@ -73,7 +73,8 @@ class RoadmapPlanner
                 return $plan;
             }
 
-            $step = collect($plan['steps'])->first(fn ($step) => ($step['resolution_key'] ?? null) === $resolution['key']);
+            $step = collect($plan['steps'])->flatMap(fn ($step) => [$step, ...($step['confirmed_preparation'] ?? [])])
+                ->first(fn ($step) => ($step['resolution_key'] ?? $step['key'] ?? null) === $resolution['key']);
             $option = collect($step['suggestions'] ?? [])->first(function ($option) use ($resolution, $step) {
                 return ($step['kind'] ?? null) === 'path'
                     ? ($option['set_id'] === ($resolution['set_id'] ?? null))
@@ -82,11 +83,37 @@ class RoadmapPlanner
             if (! $step) {
                 throw ValidationException::withMessages(['resolution' => 'This option is no longer available for this journey. Reload the suggested options.']);
             }
-            if (array_key_exists('applies', $resolution) && ($step['condition_needs_review'] ?? false)) {
+            if (array_key_exists('applies', $resolution) && filled($step['condition_label'] ?? null)) {
                 $selections['groups'][$resolution['key']] = ['applies' => (bool) $resolution['applies']];
+            } elseif (! empty($resolution['choose_way'])) {
+                $way = collect($step['accepted_ways'] ?? [])->first(fn ($way) => $way['way_id'] === ($resolution['way_id'] ?? null));
+                if (! $way || ($step['condition_needs_review'] ?? false)) {
+                    throw ValidationException::withMessages(['resolution' => 'Choose an applicable alternative from this requirement.']);
+                }
+                $previous = $selections['groups'][$resolution['key']] ?? [];
+                $selections['groups'][$resolution['key']] = ($previous['way_id'] ?? null) === $way['way_id']
+                    ? [...$previous, 'way_selected' => true]
+                    : [...array_intersect_key($previous, ['applies' => true]), 'way_id' => $way['way_id'], 'way_selected' => true];
             } elseif (isset($resolution['item_id']) || ($resolution['type'] ?? null) === 'manual') {
                 $way = collect($step['accepted_ways'] ?? [])->first(fn ($way) => $way['way_id'] === ($resolution['way_id'] ?? null));
                 $item = collect($way['items'] ?? [])->firstWhere('item_id', $resolution['item_id'] ?? $resolution['id'] ?? null);
+                $copyAnswer = array_key_exists('has_required_copy', $resolution) ? (bool) $resolution['has_required_copy'] : null;
+                if (array_key_exists('has_required_copy', $resolution) && ! ($item['requestable_copy'] ?? false)) {
+                    throw ValidationException::withMessages(['resolution' => 'Copy answers are only valid for requestable documents.']);
+                }
+                if ($copyAnswer === false && $item && ! ($step['condition_needs_review'] ?? false)) {
+                    $previous = $selections['groups'][$resolution['key']] ?? [];
+                    $choice = ($previous['way_id'] ?? null) === $way['way_id'] ? $previous : array_intersect_key($previous, ['applies' => true]);
+                    $choice['way_id'] = $way['way_id'];
+                    $choice['way_selected'] = true;
+                    $choice['copy_answers']['item:'.$item['item_id']] = false;
+                    unset($choice['confirmed']['item:'.$item['item_id']]);
+                    $selections['groups'][$resolution['key']] = $choice;
+                    $plan = $this->compose($resident, $targets, $documentTargets, $selections);
+                    $this->saveSelections($resident, $journeyKey, $selections, $targets, $documentTargets);
+
+                    return $plan;
+                }
                 $qualified = array_key_exists('qualifies', $resolution) ? (bool) $resolution['qualifies'] : null;
                 $validity = $item['requires_validity_confirmation'] ?? false;
                 $condition = $way['qualification_label'] ?? null;
@@ -100,6 +127,10 @@ class RoadmapPlanner
                 $previous = $selections['groups'][$resolution['key']] ?? [];
                 $choice = ($previous['way_id'] ?? null) === $way['way_id'] ? $previous : array_intersect_key($previous, ['applies' => true]);
                 $choice['way_id'] = $way['way_id'];
+                $choice['way_selected'] = true;
+                if ($item['requestable_copy'] ?? false) {
+                    $choice['copy_answers']['item:'.$item['item_id']] = true;
+                }
                 $choice['confirmed']['item:'.$item['item_id']] = [
                     'qualified' => $qualified ?? false,
                     'identity' => $evidenceId !== null ? 'government_id:'.$evidenceId : (JourneyRequirements::itemKey($item) ?? $item['type']),
@@ -113,6 +144,7 @@ class RoadmapPlanner
                 $previous = $selections['groups'][$resolution['key']] ?? [];
                 $choice = ($previous['way_id'] ?? null) === $option['way_id'] ? $previous : array_intersect_key($previous, ['applies' => true]);
                 $choice['way_id'] = $option['way_id'];
+                $choice['way_selected'] = true;
                 $choice['items'] = array_values(array_unique([...($choice['items'] ?? []), $option['type'].':'.$option['id']]));
                 $selections['groups'][$resolution['key']] = $choice;
             }
@@ -192,6 +224,9 @@ class RoadmapPlanner
                     $names[] = $catalog[$identity]['name'];
                 }
             }
+            if (! $names && ($choice['way_selected'] ?? false)) {
+                $names[] = 'Selected alternative';
+            }
             if (! $names && array_key_exists('applies', $choice)) {
                 $names[] = $choice['applies'] ? 'Applies to me' : 'Does not apply';
             }
@@ -247,6 +282,9 @@ class RoadmapPlanner
                     // Same CMS picture the ID Directory shows, so option cards can use it.
                     'image_url' => $record->image_url,
                     'processing_time' => $record->processing_time,
+                    'eligibility_age_type' => $record->eligibility_age_type,
+                    'eligibility_min_age' => $record->eligibility_min_age,
+                    'eligibility_max_age' => $record->eligibility_max_age,
                     '_option_facts' => RoadmapOptionFacts::forRecord($record),
                     'application_availability' => $record->application_availability,
                     'guidance_mode' => $record->guidance_mode,
@@ -264,6 +302,18 @@ class RoadmapPlanner
             }
         }
 
+        foreach ($catalog as $identity => &$entry) {
+            $linked = collect($entry['requirement_sets'])->flatMap(fn ($set) => $set['groups'])
+                ->flatMap(fn ($group) => $group['ways'])->flatMap(fn ($way) => $way['items'])
+                ->contains(fn ($item) => JourneyRequirements::itemKey($item) !== null);
+            $entry['requestable_copy'] = $entry['type'] === 'document'
+                && ! $linked && ! collect($entry['prerequisites'])->contains(fn ($row) => in_array($row['type'], ['document', 'government_id'], true));
+            $entry['request_guide'] = $entry['type'] === 'document'
+                && ($entry['_option_facts']['has_legacy_guide'] || $entry['_option_facts']['guide_set_ids'])
+                ? ['record_type' => 'document', 'record_id' => $entry['id']] : null;
+        }
+        unset($entry);
+
         $owned = array_fill_keys([
             ...array_map(fn ($id) => 'government_id:'.$id, $ownedIds),
             ...array_map(fn ($id) => 'document:'.$id, $ownedDocuments),
@@ -278,6 +328,13 @@ class RoadmapPlanner
             } catch (\Throwable) { /* Unknown applicant age remains review-only. */
             }
         }
+        foreach ($catalog as &$record) {
+            $record['acquisition_age_eligible'] = $age === null
+                || ! in_array($record['eligibility_age_type'], ['minimum', 'range'], true)
+                || (($record['eligibility_min_age'] === null || $age >= $record['eligibility_min_age'])
+                    && ($record['eligibility_age_type'] !== 'range' || $record['eligibility_max_age'] === null || $age <= $record['eligibility_max_age']));
+        }
+        unset($record);
         $requirements = app(JourneyRequirements::class);
         $checklists = [];
         foreach ($catalog as $key => &$record) {
@@ -315,6 +372,12 @@ class RoadmapPlanner
             }
             $record['pending'] = $resolved['pending'];
             $record['confirmed_preparation'] = $resolved['satisfied'];
+            $groups = array_filter([...$resolved['pending'], ...$resolved['satisfied']], fn ($group) =>
+                $group['kind'] === 'requirement' && ($group['preparation_status'] ?? null) !== 'not_applicable');
+            $total = array_sum(array_map(fn ($group) => $group['required_count'] ?? 1, $groups));
+            $prepared = array_sum(array_map(fn ($group) => $group['prepared_count'] ?? 0, $groups));
+            $record['preparation_readiness'] = ['prepared' => $prepared, 'total' => $total,
+                'percentage' => $total ? (int) floor(100 * $prepared / $total) : null];
         }
         unset($record);
 
@@ -514,6 +577,35 @@ class RoadmapPlanner
                 if ($pending['kind'] !== 'path') {
                     $options = $this->rankOptions($options);
                 }
+                if ($pending['kind'] === 'requirement') {
+                    $rankedWays = [];
+                    foreach ($pending['accepted_ways'] as $index => $way) {
+                        $available = 0;
+                        $ownedCount = 0;
+                        $newIds = 0;
+                        $seen = [];
+                        foreach ($way['items'] as $item) {
+                            $identity = JourneyRequirements::itemKey($item);
+                            $distinct = $identity ?? 'item:'.$item['item_id'];
+                            if (isset($seen[$distinct])) continue;
+                            $seen[$distinct] = true;
+                            if ($identity === null || ($item['requestable_copy'] ?? false) || ($item['already_owned'] ?? false)) {
+                                $available++;
+                                $ownedCount += (int) ($item['already_owned'] ?? false);
+                            } elseif (collect($options)->contains(fn ($option) => $option['way_id'] === $way['way_id']
+                                && $option['type'] === $item['type'] && $option['id'] === ($item[$item['type'].'_id'] ?? null))) {
+                                $available++;
+                                $newIds++;
+                            }
+                        }
+                        if ($available >= $way['required_count']) {
+                            $rankedWays[] = ['id' => $way['way_id'], 'rank' => [-min($ownedCount, $way['required_count']), max(0, $way['required_count'] - ($available - $newIds)), $way['required_count'], $index]];
+                        }
+                    }
+                    usort($rankedWays, fn ($a, $b) => $a['rank'] <=> $b['rank']);
+                    $pending['recommended_way_id'] = $rankedWays[0]['id'] ?? null;
+                    $pending['recommendation_requires_confirmation'] = true;
+                }
                 $nodes[$pendingKey] = [
                     ...$pending, 'type' => 'unresolved_requirement', 'id' => $pending['group_id'] ?? $record['id'],
                     'resolution_key' => $pending['key'], 'name' => $pending['name'], 'suggestions' => $options,
@@ -547,6 +639,7 @@ class RoadmapPlanner
 
         // Freeze only resident-facing guide data, never private research/evidence.
         foreach ($steps as &$step) {
+            unset($step['request_guide']);
             $model = match ($step['type']) {
                 'government_id' => GovernmentId::class,
                 'document' => Document::class,
@@ -559,7 +652,7 @@ class RoadmapPlanner
             if (! $owner) {
                 continue;
             }
-            $step['journey_version'] = 2;
+            $step['journey_version'] = 3;
             $paths = CatalogEncoding::detail($owner)['request_paths'];
             $general = array_values(array_filter($paths, fn ($path) => ! $path['is_request_method']));
             $chosen = $selections['paths'][$step['type'].':'.$step['id']] ?? null;
@@ -573,7 +666,7 @@ class RoadmapPlanner
         unset($step);
 
         return [
-            'journey_version' => 2,
+            'journey_version' => 3,
             'target_government_id_ids' => array_values($targets),
             'target_document_ids' => array_values($documentTargets),
             'blocked' => (bool) array_filter(
@@ -581,6 +674,11 @@ class RoadmapPlanner
                 fn ($step) => $step['blocked']
             ),
             'steps' => $steps,
+            'planning_ready' => ! collect($steps)->contains(fn ($step) => $step['decision_required'] ?? false),
+            'pending_decisions' => array_values(array_map(fn ($step) => [
+                'key' => $step['resolution_key'], 'name' => $step['name'],
+                'reason' => $step['decision_reason'] ?? null,
+            ], array_filter($steps, fn ($step) => $step['decision_required'] ?? false))),
             'saved_choices' => $this->savedChoices($selections, $nodes, $catalog, $checklists),
         ];
     }
@@ -801,6 +899,7 @@ class RoadmapPlanner
             $changed = false;
             foreach ($catalog as $candidate => $record) {
                 if (isset($possible[$candidate]) || isset($forbidden[$candidate])
+                    || ! ($record['acquisition_age_eligible'] ?? true)
                     || ! in_array($record['application_availability'], ['available', 'limited_conditional'], true)) continue;
                 foreach ($variants[$candidate] as $variant) {
                     if ($this->viableRequirements($variant, $checklists[$candidate], $catalog, $owned, $possible)) {

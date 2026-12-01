@@ -141,7 +141,7 @@ it('lets a resident change a saved path and keeps targets for deletion safety', 
 
     $chosen = $planner->build($resident, [$target->id], [], ['key' => $key, 'set_id' => $first->id]);
     $choice = modeStep($chosen);
-    $picked = $planner->build($resident, [$target->id], [], ['key' => $choice['resolution_key'], 'type' => 'document', 'id' => $paper->id, 'way_id' => $choice['suggestions'][0]['way_id']]);
+    $picked = $planner->build($resident, [$target->id], [], ['key' => $choice['resolution_key'], 'item_id' => $choice['accepted_ways'][0]['items'][0]['item_id'], 'way_id' => $choice['accepted_ways'][0]['way_id'], 'has_required_copy' => true]);
     expect(array_column($picked['saved_choices'], 'selected'))->toContain('Paper');
 
     $option = $planner->build($resident, [$target->id], [], ['key' => $choice['resolution_key'], 'reset' => true]);
@@ -166,8 +166,8 @@ it('starts a new build without reusing a previous supporting choice', function (
     $first = $planner->build($resident, [$target->id]);
     $choice = modeStep($first);
     $picked = $planner->build($resident, [$target->id], [], [
-        'key' => $choice['resolution_key'], 'type' => 'document', 'id' => $paper->id,
-        'way_id' => $choice['suggestions'][0]['way_id'],
+        'key' => $choice['resolution_key'], 'item_id' => $choice['accepted_ways'][0]['items'][0]['item_id'],
+        'way_id' => $choice['accepted_ways'][0]['way_id'], 'has_required_copy' => true,
     ]);
 
     expect($picked['saved_choices'])->toHaveCount(1);

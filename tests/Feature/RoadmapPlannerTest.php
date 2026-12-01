@@ -168,9 +168,10 @@ it('derives the Passport to PSA Birth Certificate sequence from structured Requi
     expect(roadmapSteps($plan))->toBe(['unresolved_requirement:'.$group->id, 'government_id:55'])
         ->and($plan['blocked'])->toBeFalse();
     $chosen = $this->postJson('/api/auth/roadmap-plan', [...$payload, 'resolution' => [
-        'key' => $pending['resolution_key'], 'type' => 'document', 'id' => $birth->id, 'way_id' => $way->id,
+        'key' => $pending['resolution_key'], 'item_id' => $item->id, 'has_required_copy' => false, 'way_id' => $way->id,
     ]])->assertOk()->json('data');
-    expect(roadmapSteps($chosen))->toBe(['document:28', 'unresolved_requirement:'.$group->id, 'government_id:55']);
+    expect(roadmapSteps($chosen))->toBe(['unresolved_requirement:'.$group->id, 'government_id:55'])
+        ->and($chosen['planning_ready'])->toBeTrue();
     $resident->ownedDocuments()->attach($birth);
     $owned = $this->postJson('/api/auth/roadmap-plan', [...$payload, 'resolution' => [
         'key' => $pending['resolution_key'], 'item_id' => $item->id, 'way_id' => $way->id,

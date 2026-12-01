@@ -121,9 +121,26 @@ it('lets a resident correct the wrong application path on a saved Roadmap', func
     $passport = passportCatalog();
     $resident = passportAdult();
     $renewal = passportPlan($resident, $passport, 'renewal', 'adult');
+    foreach ($renewal['steps'] as $step) {
+        if ($step['condition_needs_review'] ?? false) {
+            app(RoadmapPlanner::class)->build($resident, [$passport->id], [], [
+                'key' => $step['resolution_key'], 'applies' => false,
+            ]);
+        } elseif (($step['decision_reason'] ?? null) === 'required_copy') {
+            foreach ($step['preparation_items'] as $item) {
+                if ($item['requestable_copy']) {
+                    app(RoadmapPlanner::class)->build($resident, [$passport->id], [], [
+                        'key' => $step['resolution_key'], 'way_id' => $step['selected_way_id'],
+                        'item_id' => $item['item_id'], 'has_required_copy' => false,
+                    ]);
+                }
+            }
+        }
+    }
+
     $this->actingAs($resident);
     $journey = $this->postJson('/api/auth/journeys', ['target_government_id_ids' => [$passport->id]])->assertCreated()->json('data');
-    expect(array_column($journey['plan']['saved_choices'], 'selected'))->toBe(['Adult • Renewal']);
+    expect(array_column($journey['plan']['saved_choices'], 'selected'))->toContain('Adult • Renewal');
 
     $data = $this->putJson('/api/auth/journeys/'.$journey['id'].'/resolution', ['resolution' => ['key' => 'government_id:'.$passport->id.':path', 'reset' => true]])
         ->assertOk()->json('data');

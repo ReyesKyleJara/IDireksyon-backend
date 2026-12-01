@@ -19,7 +19,7 @@ class ResidentRoadmapController extends Controller
             'target_government_id_ids.*' => ['required', 'integer', 'distinct', 'exists:government_ids,id'],
             'target_document_ids' => ['required_without:target_government_id_ids', 'array', 'list', 'max:100'],
             'target_document_ids.*' => ['required', 'integer', 'distinct', 'exists:documents,id'],
-            'resolution' => ['sometimes', 'required', 'array:key,set_id,type,id,way_id,reset,item_id,qualifies,applies,unconfirm,evidence_id'],
+            'resolution' => ['sometimes', 'required', 'array:key,set_id,type,id,way_id,reset,item_id,qualifies,applies,unconfirm,evidence_id,choose_way,has_required_copy'],
             'resolution.key' => ['required_with:resolution', 'string', 'max:255'],
             'resolution.set_id' => ['sometimes', 'integer', 'min:1'],
             'resolution.type' => ['sometimes', 'in:government_id,document,manual'],
@@ -31,6 +31,8 @@ class ResidentRoadmapController extends Controller
             'resolution.qualifies' => ['sometimes', 'boolean'],
             'resolution.applies' => ['sometimes', 'boolean'],
             'resolution.unconfirm' => ['sometimes', 'accepted'],
+            'resolution.choose_way' => ['sometimes', 'accepted'],
+            'resolution.has_required_copy' => ['sometimes', 'boolean'],
             'start_fresh' => ['sometimes', 'boolean'],
         ]);
         if (($data['start_fresh'] ?? false) && isset($data['resolution'])) {

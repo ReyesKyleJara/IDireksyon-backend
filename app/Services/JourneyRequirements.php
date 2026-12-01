@@ -49,6 +49,7 @@ class JourneyRequirements
     public static function suggestible(array $record): bool
     {
         return $record['guidance_mode'] === 'guided'
+            && ($record['acquisition_age_eligible'] ?? true)
             && $record['application_availability'] === 'available';
     }
 
@@ -76,7 +77,7 @@ class JourneyRequirements
                 'key' => $owner.':path', 'kind' => 'path', 'owner_key' => $owner,
                 'name' => 'Choose application requirements for '.$catalog[$owner]['name'],
                 'message' => $options ? 'Select the checklist that applies to you.' : 'Check the applicable requirements with the issuing office.',
-                'suggestions' => $options,
+                'suggestions' => $options, 'decision_required' => true, 'decision_reason' => 'application_path',
             ];
 
             return compact('rows', 'pending', 'satisfied');
@@ -97,7 +98,7 @@ class JourneyRequirements
                 'key' => $key, 'kind' => 'requirement', 'owner_key' => $owner, 'set_id' => $set['id'], 'group_id' => $group['id'],
                 'name' => $label, 'condition_label' => $group['condition_label'] ?? null,
                 'condition_needs_review' => $conditionNeedsReview && $applies === null,
-                'suggestions' => [], 'accepted_ways' => [], 'planned_dependencies' => [], 'confirmed_acquisitions' => [],
+                'suggestions' => [], 'accepted_ways' => [], 'requires_evidence_confirmation' => true, 'planned_dependencies' => [], 'confirmed_acquisitions' => [],
             ];
             if ($applies === false) {
                 if ($conditionNeedsReview) {
@@ -111,7 +112,9 @@ class JourneyRequirements
             $complete = false;
             $awaitingAcquisition = false;
             foreach ($group['ways'] as $way) {
-                $selected = ($saved['way_id'] ?? null) === $way['id'];
+                $selected = (array_key_exists('way_id', $saved) && $saved['way_id'] === $way['id']) || count($group['ways']) === 1;
+                $distinctItems = count(array_unique(array_map(fn ($item) => self::itemKey($item) ?? 'item:'.$item['id'], $way['items'])));
+                $allRequired = $way['required_count'] >= $distinctItems;
                 $qualified = $way['qualification_type'] !== 'none';
                 $every = $way['qualification_scope'] !== 'at_least_one';
                 $items = [];
@@ -125,7 +128,8 @@ class JourneyRequirements
                     $plannedIdentity = $identity !== null && $selected && in_array($identity, $saved['items'] ?? [], true)
                         ? $identity : null;
                     $acquired = $plannedIdentity !== null && isset($selections['_completed_acquisitions'][$plannedIdentity]);
-                    $canConfirm = $alreadyOwned || $acquired || in_array($item['type'], ['custom', GovernmentIdRequirementItem::ANY_VALID_ID], true);
+                    $requestableCopy = $identity !== null && ($catalog[$identity]['requestable_copy'] ?? false);
+                    $canConfirm = $requestableCopy || $alreadyOwned || $acquired || in_array($item['type'], ['custom', GovernmentIdRequirementItem::ANY_VALID_ID], true);
                     $confirmationKey = 'item:'.$item['id'];
                     $confirmation = $saved['confirmed'][$confirmationKey] ?? null;
                     $evidence = $confirmation['identity'] ?? null;
@@ -146,6 +150,7 @@ class JourneyRequirements
                         $attested ??= false;
                     }
                     $isConfirmed = $applies === true && $selected && $canConfirm && $attested !== null
+                        && (! $requestableCopy || ($saved['copy_answers']['item:'.$item['id']] ?? null) === true)
                         && (! ($generic || ($qualified && $every)) || $attested);
                     if ($isConfirmed) {
                         $distinct = $identity ?? ($generic && $evidence !== 'any_valid_id' ? $evidence : null) ?? $confirmationKey;
@@ -158,7 +163,11 @@ class JourneyRequirements
                         ...$item, 'item_id' => $item['id'], 'already_owned' => $alreadyOwned,
                         'inventory_candidates' => $candidates, 'planned_identity' => $plannedIdentity,
                         'can_confirm' => $applies === true && $canConfirm,
-                        'confirmed' => $isConfirmed, 'requires_validity_confirmation' => $generic,
+                        'requestable_copy' => $requestableCopy, 'required_in_combination' => $allRequired,
+                        'copy_answer' => $selected ? ($saved['copy_answers']['item:'.$item['id']] ?? null) : null,
+                        'request_guide' => $requestableCopy ? $catalog[$identity]['request_guide'] : null,
+                        'confirmed' => $isConfirmed, 'evidence_identity' => $isConfirmed ? ($evidence ?? $identity ?? 'item:'.$item['id']) : null,
+                        'requires_validity_confirmation' => $generic,
                         'meets_qualification' => $isConfirmed && $attested,
                     ];
                     if ($identity !== null) {
@@ -180,7 +189,7 @@ class JourneyRequirements
                         if (count($planned) >= $needed) {
                             break;
                         }
-                        if (isset($eligible[$identity], $catalog[$identity]) && ! isset($confirmed[$identity]) && $identity !== $owner) {
+                        if (isset($eligible[$identity], $catalog[$identity]) && ! ($catalog[$identity]['requestable_copy'] ?? false) && ! isset($confirmed[$identity]) && $identity !== $owner) {
                             $planned[$identity] = $catalog[$identity];
                         }
                     }
@@ -205,6 +214,8 @@ class JourneyRequirements
                     'qualification_label' => $way['qualification_label'] ?? null,
                     'qualification_scope' => $way['qualification_scope'],
                     'items' => $items,
+                    'selected' => $selected, 'all_items_required' => $allRequired,
+                    'prepared_count' => $qualified && ! $qualificationMet ? min(count($confirmed), max(0, $way['required_count'] - 1)) : count($confirmed),
                 ];
                 $remaining = $remaining === null ? $missing : min($remaining, $missing);
                 if ($applies !== true || ! $missing) {
@@ -212,7 +223,7 @@ class JourneyRequirements
                 }
                 foreach ($eligible as $identity => $item) {
                     if ($identity === $owner || isset($owned[$identity]) || isset($planned[$identity])
-                        || ! isset($catalog[$identity]) || ! self::suggestible($catalog[$identity])) {
+                        || ! isset($catalog[$identity]) || ($catalog[$identity]['requestable_copy'] ?? false) || ! self::suggestible($catalog[$identity])) {
                         continue;
                     }
                     $record = $catalog[$identity];
@@ -223,9 +234,31 @@ class JourneyRequirements
                 }
             }
 
+            $selectedWay = collect($entry['accepted_ways'])->firstWhere('selected', true);
+            $entry['selected_way_id'] = $selectedWay['way_id'] ?? null;
+            $entry['alternative_selected'] = $selectedWay !== null;
+            $entry['required_count'] = $selectedWay['required_count'] ?? 1;
+            $entry['prepared_count'] = min($entry['required_count'], $selectedWay['prepared_count'] ?? 0);
+            $entry['preparation_items'] = $selectedWay['items'] ?? [];
+            $entry['decision_reason'] = match (true) {
+                $entry['condition_needs_review'] => 'applicability',
+                $selectedWay === null => 'alternative',
+                default => null,
+            };
+            if ($entry['decision_reason'] === null) {
+                $mandatory = $selectedWay['all_items_required'];
+                foreach ($selectedWay['items'] as $item) {
+                    if ($mandatory && $item['requestable_copy'] && $item['copy_answer'] === null) {
+                        $entry['decision_reason'] = 'required_copy';
+                    }
+                }
+            }
+            $entry['decision_required'] = $entry['decision_reason'] !== null;
             $rows[] = ['type' => 'requirement', 'id' => $group['id'], 'name' => $label,
                 'status' => $complete ? 'satisfied' : 'missing', 'condition' => $entry['condition_label']];
-            $entry['remaining_count'] = $awaitingAcquisition ? 0 : ($remaining ?? 1);
+            $entry['remaining_count'] = $selectedWay !== null
+                ? max(0, $entry['required_count'] - $entry['prepared_count'])
+                : ($remaining ?? 1);
             if ($complete) {
                 $entry['suggestions'] = [];
                 $satisfied[] = [...$entry, 'preparation_status' => 'satisfied'];
