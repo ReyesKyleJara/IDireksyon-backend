@@ -165,6 +165,13 @@ it('leaves hidden records out of Roadmap plans and saved Roadmaps without breaki
     [$target, $paper] = heLinked();
     $resident = heResident();
     $this->actingAs($resident);
+    $plan = app(\App\Services\RoadmapPlanner::class)->build($resident, [$target->id]);
+    $requirement = collect($plan['steps'])->firstWhere('type', 'unresolved_requirement');
+    app(\App\Services\RoadmapPlanner::class)->build($resident, [$target->id], [], [
+        'key' => $requirement['resolution_key'], 'way_id' => $requirement['selected_way_id'],
+        'item_id' => $requirement['preparation_items'][0]['item_id'], 'has_required_copy' => false,
+    ]);
+
     $journey = $this->postJson('/api/auth/journeys', ['target_government_id_ids' => [$target->id]])->assertCreated()->json('data');
     expect(json_encode($journey))->toContain('Fixture Birth Certificate');
 

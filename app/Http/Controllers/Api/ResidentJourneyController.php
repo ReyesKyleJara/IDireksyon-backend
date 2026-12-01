@@ -59,8 +59,8 @@ class ResidentJourneyController extends Controller
                 return $existing;
             }
             $plan = $planner->build($user, $targets, $documents);
-            if ($plan['blocked']) {
-                throw ValidationException::withMessages(['journey' => 'Part of this roadmap is blocked. Review its acquisition steps.']);
+            if ($plan['blocked'] || ! ($plan['planning_ready'] ?? true)) {
+                throw ValidationException::withMessages(['journey' => 'Resolve the application path, alternative, conditions and required-copy decisions before confirming this journey.']);
             }
 
             if (collect($plan['steps'])->every(fn ($step) => $step['already_owned'] ?? false)) {
@@ -77,7 +77,7 @@ class ResidentJourneyController extends Controller
     {
         $user = $this->resident($request);
         $data = $request->validate([
-            'resolution' => ['required', 'array:key,set_id,type,id,way_id,reset,item_id,qualifies,applies,unconfirm,evidence_id'],
+            'resolution' => ['required', 'array:key,set_id,type,id,way_id,reset,item_id,qualifies,applies,unconfirm,evidence_id,choose_way,has_required_copy'],
             'resolution.key' => ['required', 'string', 'max:255'],
             'resolution.set_id' => ['sometimes', 'integer', 'min:1'],
             'resolution.type' => ['sometimes', 'in:government_id,document,manual'],
@@ -89,6 +89,8 @@ class ResidentJourneyController extends Controller
             'resolution.qualifies' => ['sometimes', 'boolean'],
             'resolution.applies' => ['sometimes', 'boolean'],
             'resolution.unconfirm' => ['sometimes', 'accepted'],
+            'resolution.choose_way' => ['sometimes', 'accepted'],
+            'resolution.has_required_copy' => ['sometimes', 'boolean'],
             'user_id' => ['prohibited'], 'plan' => ['prohibited'],
             'completed_step_identities' => ['prohibited'],
         ]);
@@ -97,8 +99,8 @@ class ResidentJourneyController extends Controller
             User::whereKey($user->id)->lockForUpdate()->firstOrFail();
             $saved = ResidentJourney::where('user_id', $user->id)->lockForUpdate()->findOrFail($journey);
             $reset = ! empty($data['resolution']['reset']) || ! empty($data['resolution']['unconfirm']);
-            $step = $reset ? null : collect($saved->roadmapSteps())->first(fn ($step) => $step['type'] === 'unresolved_requirement'
-                && ($step['resolution_key'] ?? null) === $data['resolution']['key']);
+            $step = $reset ? null : collect($saved->roadmapSteps())->flatMap(fn ($step) => [$step, ...($step['confirmed_preparation'] ?? [])])
+                ->first(fn ($step) => ($step['resolution_key'] ?? $step['key'] ?? null) === $data['resolution']['key']);
             if (! $reset && ! $step) {
                 throw ValidationException::withMessages(['resolution' => 'This choice is no longer in this journey. Reload your journey.']);
             }

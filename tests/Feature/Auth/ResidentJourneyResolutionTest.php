@@ -50,11 +50,17 @@ function legacyCredentialJourney(User $user): array
     $planner = app(RoadmapPlanner::class);
     $plan = $planner->build($user, $targets);
     $pending = collect($plan['steps'])->firstWhere('name', 'Proof of Identity / Supporting Document');
-    $option = collect($pending['suggestions'])->first(fn ($item) => $item['type'] === 'document' && $item['id'] === $birth->id);
-    $plan = $planner->build($user, $targets, [], ['key' => $pending['resolution_key'], 'type' => 'document', 'id' => $birth->id, 'way_id' => $option['way_id']]);
+    $plan = $planner->build($user, $targets, [], ['key' => $pending['resolution_key'], 'choose_way' => true, 'way_id' => $pending['accepted_ways'][0]['way_id']]);
+    // Freeze the prior plan shape with its formerly separate document acquisition.
+    array_unshift($plan['steps'], [
+        'type' => 'document', 'id' => $birth->id, 'name' => $birth->name,
+        'selected' => false, 'blocked' => false, 'already_owned' => false,
+        'guidance_mode' => 'guided', 'issues' => [], 'prerequisites' => [],
+    ]);
     $pending = collect($plan['steps'])->firstWhere('name', 'Proof of Identity / Supporting Document');
     unset($plan['journey_version']);
     foreach ($plan['steps'] as &$step) {
+        unset($step['requires_evidence_confirmation']);
         if (($step['resolution_key'] ?? null) === $pending['resolution_key']) {
             $step['suggestions'] = [];
             $step['manual_preparation'] = true;
