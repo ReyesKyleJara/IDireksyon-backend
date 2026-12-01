@@ -44,26 +44,31 @@ function finalFlowGroup(array $plan, string $key): array
         ->first(fn ($step) => ($step['resolution_key'] ?? $step['key'] ?? null) === $key);
 }
 
-it('persists both confirmed items regardless of confirmation order and carries them into the saved journey', function (bool $documentFirst) {
+it('saves an unanswered alternative and persists both items resolved in either order after saving', function (bool $documentFirst) {
     $f = finalFlowFixture();
     $this->actingAs($f['user']);
-    $payload = ['target_government_id_ids' => [$f['target']->id]];
-    $this->postJson('/api/auth/journeys', $payload)->assertUnprocessable();
-    finalFlowChoice($f, ['choose_way' => true, 'way_id' => $f['combo']->id]);
+    $saved = $this->postJson('/api/auth/journeys', ['target_government_id_ids' => [$f['target']->id]])
+        ->assertCreated()->assertJsonPath('data.plan.planning_ready', false)
+        ->assertJsonPath('data.completed_steps', 0)->json('data');
+    $group = finalFlowGroup($saved['plan'], $f['key']);
+    expect($group['decision_reason'])->toBe('alternative')
+        ->and($group['preparation_items'])->toBe([]);
+    $url = '/api/auth/journeys/'.$saved['id'].'/resolution';
+    $choose = fn (array $choice) => $this->putJson($url, ['resolution' => ['key' => $f['key'], ...$choice]]);
+    $selected = $choose(['choose_way' => true, 'way_id' => $f['combo']->id])->assertOk()
+        ->assertJsonPath('data.total_steps', 3)->assertJsonPath('data.completed_steps', 0)->json('data');
+    expect(finalFlowGroup($selected['plan'], $f['key'])['decision_reason'])->toBe('required_copy');
     $choices = [
         ['item_id' => $f['items'][0]->id, 'way_id' => $f['combo']->id, 'has_required_copy' => true],
         ['item_id' => $f['items'][1]->id, 'way_id' => $f['combo']->id],
     ];
     if (! $documentFirst) $choices = array_reverse($choices);
-    finalFlowChoice($f, $choices[0]);
-    $plan = finalFlowChoice($f, $choices[1]);
-    expect(finalFlowGroup($plan, $f['key'])['prepared_count'])->toBe(2);
-    $saved = $this->postJson('/api/auth/journeys', $payload)->assertCreated()->json('data');
-    expect($saved['total_steps'])->toBe(3)->and($saved['completed_steps'])->toBe(2);
-    $this->getJson('/api/auth/journeys')->assertOk()->assertJsonPath('data.0.completed_steps', 2);
-    $updated = $this->putJson('/api/auth/journeys/'.$saved['id'].'/resolution', ['resolution' => [
-        'key' => $f['key'], 'item_id' => $f['items'][1]->id, 'unconfirm' => true,
-    ]])->assertOk()->json('data');
+    $choose($choices[0])->assertOk()->assertJsonPath('data.completed_steps', 1);
+    $choose($choices[1])->assertOk()->assertJsonPath('data.completed_steps', 2);
+    $reopened = $this->getJson('/api/auth/journeys')->assertOk()
+        ->assertJsonPath('data.0.completed_steps', 2)->json('data.0');
+    expect(finalFlowGroup($reopened['plan'], $f['key'])['prepared_count'])->toBe(2);
+    $updated = $choose(['item_id' => $f['items'][1]->id, 'unconfirm' => true])->assertOk()->json('data');
     $group = finalFlowGroup($updated['plan'], $f['key']);
     expect($group['selected_way_id'])->toBe($f['combo']->id)
         ->and($group['prepared_count'])->toBe(1)
@@ -72,22 +77,28 @@ it('persists both confirmed items regardless of confirmation order and carries t
         ->and($f['user']->ownedGovernmentIds()->count())->toBe(0);
 })->with([true, false]);
 
-it('keeps a missing certified copy as a pending item without adding a document journey', function () {
+it('saves an unanswered required copy and keeps it pending without adding a document journey', function () {
     $f = finalFlowFixture();
     finalFlowChoice($f, ['choose_way' => true, 'way_id' => $f['combo']->id]);
-    finalFlowChoice($f, ['item_id' => $f['items'][0]->id, 'way_id' => $f['combo']->id, 'has_required_copy' => false]);
-    $plan = finalFlowChoice($f, ['item_id' => $f['items'][1]->id, 'way_id' => $f['combo']->id]);
-    $group = finalFlowGroup($plan, $f['key']);
-    expect($plan['planning_ready'])->toBeTrue()
-        ->and($group['prepared_count'])->toBe(1)->and($group['required_count'])->toBe(2)
-        ->and($group['preparation_items'][0]['request_guide']['record_id'])->toBe($f['birth']->id)
-        ->and(collect($plan['steps'])->where('type', 'document')->count())->toBe(0);
+    finalFlowChoice($f, ['item_id' => $f['items'][1]->id, 'way_id' => $f['combo']->id]);
     $saved = $this->actingAs($f['user'])->postJson('/api/auth/journeys', ['target_government_id_ids' => [$f['target']->id]])
-        ->assertCreated()->json('data');
-    expect($saved['completed_steps'])->toBe(1)->and($saved['total_steps'])->toBe(3);
-    $this->putJson('/api/auth/journeys/'.$saved['id'].'/resolution', ['resolution' => [
-        'key' => $f['key'], 'way_id' => $f['combo']->id, 'item_id' => $f['items'][0]->id, 'has_required_copy' => true,
-    ]])->assertOk()->assertJsonPath('data.completed_steps', 2);
+        ->assertCreated()->assertJsonPath('data.plan.planning_ready', false)->json('data');
+    $group = finalFlowGroup($saved['plan'], $f['key']);
+    expect($group['prepared_count'])->toBe(1)->and($group['required_count'])->toBe(2)
+        ->and($group['preparation_items'][0]['copy_answer'])->toBeNull()
+        ->and($group['preparation_items'][0]['request_guide']['record_id'])->toBe($f['birth']->id)
+        ->and(collect($saved['plan']['steps'])->where('type', 'document')->count())->toBe(0);
+    $url = '/api/auth/journeys/'.$saved['id'];
+    $this->putJson($url.'/completion', [
+        'step_identity' => 'government_id:'.$f['target']->id, 'acknowledge_order' => true,
+    ])->assertOk()->assertJsonPath('data.progress_percentage', 67)->assertJsonPath('data.completed_at', null);
+    $copy = fn (bool $hasCopy) => $this->putJson($url.'/resolution', ['resolution' => [
+        'key' => $f['key'], 'way_id' => $f['combo']->id, 'item_id' => $f['items'][0]->id, 'has_required_copy' => $hasCopy,
+    ]]);
+    $pending = $copy(false)->assertOk()->assertJsonPath('data.completed_at', null)->json('data');
+    expect(finalFlowGroup($pending['plan'], $f['key'])['preparation_items'][0]['copy_answer'])->toBeFalse()
+        ->and(collect($pending['plan']['steps'])->where('type', 'document')->count())->toBe(0);
+    $copy(true)->assertOk()->assertJsonPath('data.progress_percentage', 100);
 });
 
 it('changes to the passport alternative without retaining unnecessary document tasks or unrelated completion loss', function () {
@@ -110,22 +121,23 @@ it('changes to the passport alternative without retaining unnecessary document t
 it('retains applicable document tasks and excludes nonapplicable conditions from preparation', function () {
     $f = finalFlowFixture();
     $f['group']->update(['condition_type' => 'custom', 'condition_custom' => 'Married applicant using spouse’s surname.']);
-    $plan = finalFlowChoice($f, ['applies' => false]);
-    expect($plan['planning_ready'])->toBeTrue();
-    $group = finalFlowGroup($plan, $f['key']);
-    expect($group['preparation_status'])->toBe('not_applicable');
     $journey = $this->actingAs($f['user'])->postJson('/api/auth/journeys', [
         'target_government_id_ids' => [$f['target']->id],
-    ])->assertCreated()->json('data');
+    ])->assertCreated()->assertJsonPath('data.plan.planning_ready', false)->json('data');
+    $group = finalFlowGroup($journey['plan'], $f['key']);
+    expect($group['condition_needs_review'])->toBeTrue()
+        ->and($group['condition_label'])->toBe('Married applicant using spouse’s surname.');
+    $url = '/api/auth/journeys/'.$journey['id'].'/resolution';
+    $choose = fn (array $choice) => $this->putJson($url, ['resolution' => ['key' => $f['key'], ...$choice]]);
+    $choose(['applies' => false])->assertOk()->assertJsonPath('data.plan.planning_ready', true);
     $reloaded = collect($this->getJson('/api/auth/journeys')->assertOk()->json('data'))
         ->firstWhere('id', $journey['id']);
     expect(finalFlowGroup($reloaded['plan'], $f['key'])['preparation_status'])
         ->toBe('not_applicable')
         ->and($reloaded['total_steps'])->toBe(1);
 
-    $plan = finalFlowChoice($f, ['applies' => true]);
-    expect($plan['planning_ready'])->toBeFalse();
-    $plan = finalFlowChoice($f, ['choose_way' => true, 'way_id' => $f['combo']->id]);
+    $choose(['applies' => true])->assertOk()->assertJsonPath('data.plan.planning_ready', false);
+    $plan = $choose(['choose_way' => true, 'way_id' => $f['combo']->id])->assertOk()->json('data.plan');
     expect(finalFlowGroup($plan, $f['key'])['prepared_count'])->toBe(0);
 });
 

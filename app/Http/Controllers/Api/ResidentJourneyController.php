@@ -59,8 +59,8 @@ class ResidentJourneyController extends Controller
                 return $existing;
             }
             $plan = $planner->build($user, $targets, $documents);
-            if ($plan['blocked'] || ! ($plan['planning_ready'] ?? true)) {
-                throw ValidationException::withMessages(['journey' => 'Resolve the application path, alternative, conditions and required-copy decisions before confirming this journey.']);
+            if ($plan['blocked']) {
+                throw ValidationException::withMessages(['journey' => 'This roadmap contains a blocked application or prerequisite. Review the roadmap before confirming.']);
             }
 
             if (collect($plan['steps'])->every(fn ($step) => $step['already_owned'] ?? false)) {
