@@ -20,12 +20,15 @@ it('saves scoped guide progress and reopens a milestone when a guide step is und
     $url = '/api/auth/journeys/'.$journey['id'].'/completion';
     $first->update(['title' => 'Changed in CMS']);
     $this->getJson('/api/auth/journeys')->assertOk()->assertJsonPath('data.0.plan.steps.0.application_steps.0.title', 'Prepare');
-    $this->putJson($url, ['step_identity' => $one])->assertOk()->assertJsonPath('data.progress_percentage', 0);
+    $this->putJson($url, ['step_identity' => $parent])->assertUnprocessable();
+    $this->putJson($url, ['step_identity' => $one])->assertOk()->assertJsonPath('data.progress_percentage', 33);
     $this->putJson($url, ['step_identity' => $one])->assertOk();
     $this->assertDatabaseCount('resident_journey_completions', 1);
     $this->putJson($url, ['step_identity' => $parent.':guide:999999'])->assertUnprocessable();
-    $this->putJson($url, ['step_identity' => $two])->assertOk()->assertJsonPath('data.progress_percentage', 100);
-    $this->putJson($url, ['step_identity' => $one, 'completed' => false])->assertOk()->assertJsonPath('data.progress_percentage', 0);
+    $this->putJson($url, ['step_identity' => $two])->assertOk()
+        ->assertJsonPath('data.progress_percentage', 67)->assertJsonPath('data.completed_at', null);
+    $this->putJson($url, ['step_identity' => $parent])->assertOk()->assertJsonPath('data.progress_percentage', 100);
+    $this->putJson($url, ['step_identity' => $one, 'completed' => false])->assertOk()->assertJsonPath('data.progress_percentage', 33);
     $this->getJson('/api/auth/journeys')->assertOk()->assertJsonPath('data.0.completed_step_identities', [$two]);
     $this->assertDatabaseCount('resident_government_ids', 0);
     $this->assertDatabaseCount('resident_documents', 0);

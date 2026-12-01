@@ -16,7 +16,7 @@ function journeyGroup($set, array $ways, array $data = [])
 {
     $group = $set->groups()->create([...['rule' => 'all', 'title' => 'Accepted evidence'], ...$data]);
     foreach ($ways as $spec) {
-        $way = $group->ways()->create(['required_count' => $spec['count'] ?? 1, 'qualification_type' => $spec['qualification'] ?? 'none']);
+        $way = $group->ways()->create(['required_count' => $spec['count'] ?? 1, 'qualification_type' => $spec['qualification'] ?? 'none', 'qualification_scope' => $spec['scope'] ?? 'every']);
         foreach ($spec['items'] as $item) {
             $link = is_string($item) ? ['type' => 'custom', 'custom_name' => $item]
                 : ($item instanceof Document ? ['type' => 'document', 'document_id' => $item->id] : ['type' => 'government_id', 'government_id_id' => $item->id]);
@@ -39,77 +39,175 @@ function journeyChoose(array $step, array $option): array
     return ['key' => $step['resolution_key'], ...array_intersect_key($option, array_flip(['type', 'id', 'way_id', 'set_id']))];
 }
 
-it('resolves arbitrary targets from CMS links without using names or fixed catalog IDs', function ($model) {
+function journeyItem(array $step, string $name, int $wayIndex = 0, array $attributes = []): array
+{
+    $way = $step['accepted_ways'][$wayIndex];
+    $item = collect($way['items'])->firstWhere('name', $name);
+
+    return ['key' => $step['resolution_key'], 'item_id' => $item['item_id'], 'way_id' => $way['way_id'], ...$attributes];
+}
+
+function journeyApplications(array $plan): array
+{
+    return collect($plan['steps'])->whereIn('type', ['document', 'government_id'])->pluck('name')->all();
+}
+
+it('offers excluded guided accepted evidence only for explicit acquisition and keeps informational evidence usable from Inventory', function () {
+    $resident = User::factory()->create();
+    $target = GovernmentId::create(['name' => 'Target']);
+    $guided = GovernmentId::create(['name' => 'Guided credential', 'include_in_smart_sequencing' => false]);
+    $reference = GovernmentId::create(['name' => 'Reference credential', 'guidance_mode' => 'informational_only']);
+    $unavailable = GovernmentId::create(['name' => 'Unavailable credential', 'application_availability' => 'temporarily_unavailable']);
+    journeyGroup(journeySet($target), [['items' => [$guided, $reference, $unavailable]]]);
+    $planner = app(RoadmapPlanner::class);
+    $pending = journeyPending($planner->build($resident, [$target->id]))[0];
+    expect(array_column($pending['suggestions'], 'name'))->toBe(['Guided credential'])
+        ->and($pending['accepted_ways'][0]['items'])->toHaveCount(3);
+    $plan = $planner->build($resident, [$target->id], [], journeyChoose($pending, $pending['suggestions'][0]));
+    expect(journeyApplications($plan))->toBe(['Guided credential', 'Target'])
+        ->and($resident->ownedGovernmentIds()->count())->toBe(0);
+    $resident->ownedGovernmentIds()->attach($reference);
+    $pending = journeyPending($planner->build($resident, [$target->id]))[0];
+    $plan = $planner->build($resident, [$target->id], [], journeyItem($pending, 'Reference credential'));
+    expect(journeyPending($plan))->toBe([])
+        ->and(journeyApplications($plan))->toBe(['Target']);
+});
+
+it('preserves all accepted items and combinations alongside guided suggestions', function () {
+    $resident = User::factory()->create();
+    $target = GovernmentId::create(['name' => 'Target']);
+    $guided = GovernmentId::create(['name' => 'Guided ID']);
+    $reference = GovernmentId::create(['name' => 'Reference ID', 'guidance_mode' => 'informational_only']);
+    $birth = Document::create(['name' => 'Birth Certificate']);
+    $unavailable = GovernmentId::create(['name' => 'Unavailable ID', 'application_availability' => 'temporarily_unavailable']);
+    $extras = array_map(fn ($number) => 'Accepted item '.$number, range(1, 14));
+    journeyGroup(journeySet($target), [
+        ['items' => [$guided, $reference, 'School ID', $unavailable, ...$extras]],
+        ['count' => 2, 'items' => [$birth, 'Other proof']],
+    ]);
+
+    $pending = journeyPending(app(RoadmapPlanner::class)->build($resident, [$target->id]))[0];
+    expect($pending['accepted_ways'])->toHaveCount(2)
+        ->and(array_column($pending['accepted_ways'][0]['items'], 'name'))->toBe(['Guided ID', 'Reference ID', 'School ID', 'Unavailable ID', ...$extras])
+        ->and($pending['accepted_ways'][0]['items'])->toHaveCount(18)
+        ->and(array_column($pending['suggestions'], 'name'))->not->toContain('Unavailable ID', 'Reference ID')
+        ->and($pending['accepted_ways'][1]['required_count'])->toBe(2)
+        ->and(array_column($pending['accepted_ways'][1]['items'], 'name'))->toBe(['Birth Certificate', 'Other proof']);
+});
+
+it('includes satisfied and custom requirements in the target checklist', function () {
+    $resident = User::factory()->create();
+    $target = GovernmentId::create(['name' => 'Target']);
+    $birth = Document::create(['name' => 'Birth Certificate']);
+    $resident->ownedDocuments()->attach($birth);
+    $set = journeySet($target);
+    journeyGroup($set, [['items' => [$birth]]], ['title' => 'Birth Certificate']);
+    journeyGroup($set, [['items' => ['School ID']]], ['title' => 'School ID']);
+
+    $plan = app(RoadmapPlanner::class)->build($resident, [$target->id]);
+    $targetStep = collect($plan['steps'])->first(fn ($step) => $step['type'] === 'government_id' && $step['id'] === $target->id);
+    $groups = $targetStep['requirements_checklist'][0]['groups'];
+    expect(array_column($groups, 'title'))->toBe(['Birth Certificate', 'School ID'])
+        ->and($groups[0]['ways'][0]['items'][0]['name'])->toBe('Birth Certificate')
+        ->and($groups[1]['ways'][0]['items'][0]['name'])->toBe('School ID');
+});
+
+it('confirms an accepted custom item for this journey without changing inventory', function () {
+    $resident = User::factory()->create();
+    $target = GovernmentId::create(['name' => 'Passport']);
+    $guided = GovernmentId::create(['name' => 'Guided ID']);
+    journeyGroup(journeySet($target), [['items' => [$guided, 'School ID']]]);
+    $planner = app(RoadmapPlanner::class);
+    $pending = journeyPending($planner->build($resident, [$target->id]))[0];
+    $way = $pending['accepted_ways'][0];
+    $school = collect($way['items'])->firstWhere('name', 'School ID');
+    $choice = ['key' => $pending['resolution_key'], 'type' => 'manual', 'id' => $school['item_id'], 'way_id' => $way['way_id']];
+    $plan = $planner->build($resident, [$target->id], [], $choice);
+    expect(journeyPending($plan))->toBe([])
+        ->and($plan['saved_choices'][0]['selected'])->toBe('School ID')
+        ->and($resident->ownedGovernmentIds()->count())->toBe(0)
+        ->and($planner->build($resident, [$target->id])['saved_choices'][0]['selected'])->toBe('School ID');
+});
+
+it('requires a choice for a sole CMS-linked dependency for either target type', function ($model) {
     $resident = User::factory()->create();
     $target = $model::create(['name' => 'Arbitrary target']);
     $document = Document::create(['name' => 'Evidence']);
     journeyGroup(journeySet($target), [['items' => [$document]]]);
-    $plan = app(RoadmapPlanner::class)->build($resident, $target instanceof GovernmentId ? [$target->id] : [], $target instanceof Document ? [$target->id] : []);
-    expect(array_column($plan['steps'], 'name'))->toBe(['Evidence', 'Arbitrary target']);
-    $resident->ownedDocuments()->attach($document);
-    $plan = app(RoadmapPlanner::class)->build($resident, $target instanceof GovernmentId ? [$target->id] : [], $target instanceof Document ? [$target->id] : []);
-    expect(array_column($plan['steps'], 'name'))->toBe(['Arbitrary target']);
+    $ids = $target instanceof GovernmentId ? [$target->id] : [];
+    $docs = $target instanceof Document ? [$target->id] : [];
+    $planner = app(RoadmapPlanner::class);
+    $plan = $planner->build($resident, $ids, $docs);
+    $pending = journeyPending($plan)[0];
+    expect(journeyApplications($plan))->toBe(['Arbitrary target']);
+    $chosen = $planner->build($resident, $ids, $docs, journeyChoose($pending, $pending['suggestions'][0]));
+    expect(journeyApplications($chosen))->toBe(['Evidence', 'Arbitrary target'])
+        ->and(journeyPending($chosen)[0]['preparation_status'])->toBe('planned');
 })->with([[GovernmentId::class], [Document::class]]);
 
-it('validates the complete Passport case and persists choices without changing ownership or CMS content', function () {
+it('validates saved preparation and preserves Inventory and CMS content', function () {
     $resident = User::factory()->create();
-    $passport = GovernmentId::create(['name' => 'Philippine Passport']);
-    $birth = Document::create(['name' => 'PSA Birth Certificate']);
-    $accepted = GovernmentId::create(['name' => 'Accepted guided ID']);
-    $reference = GovernmentId::create(['name' => 'Accepted reference ID', 'guidance_mode' => 'informational_only']);
-    $off = GovernmentId::create(['name' => 'Accepted excluded ID', 'include_in_smart_sequencing' => false]);
-    $unavailable = GovernmentId::create(['name' => 'Accepted unavailable ID', 'application_availability' => 'temporarily_unavailable']);
-    $conditional = GovernmentId::create(['name' => 'Accepted conditional ID', 'application_availability' => 'limited_conditional']);
-    $unrelated = GovernmentId::create(['name' => 'Unaccepted guided ID']);
-    $set = journeySet($passport);
-    journeyGroup($set, [['items' => [$birth]]]);
-    journeyGroup($set, [['items' => [$accepted, $reference, $off, $unavailable, $conditional, 'Manual option']]], ['title' => 'Valid ID / Supporting ID']);
-    journeyGroup($set, [['items' => ['Appointment']]]);
-    journeyGroup($set, [['items' => [$unrelated]]], ['condition_type' => 'spouse_surname']);
+    $target = GovernmentId::create(['name' => 'Travel credential']);
+    $reference = GovernmentId::create(['name' => 'Unavailable reference', 'guidance_mode' => 'informational_only', 'application_availability' => 'temporarily_unavailable']);
+    $other = GovernmentId::create(['name' => 'Unrelated credential']);
+    journeyGroup(journeySet($target), [['items' => [$reference, 'School ID']]], ['title' => 'Proof of identity']);
+    $resident->ownedGovernmentIds()->attach($reference);
     $snapshot = DB::table('government_id_requirement_items')->get()->toJson();
-    $payload = ['target_government_id_ids' => [$passport->id]];
+    $payload = ['target_government_id_ids' => [$target->id]];
     $this->actingAs($resident);
-    $plan = $this->postJson('/api/auth/roadmap-plan', $payload)->assertOk()->json('data');
-    expect(array_column($plan['steps'], 'name'))->toBe(['PSA Birth Certificate', 'Valid ID / Supporting ID', 'Philippine Passport']);
-    $pending = journeyPending($plan)[0];
-    expect(array_column($pending['suggestions'], 'name'))->toBe(['Accepted guided ID']);
-    $invalid = ['key' => $pending['resolution_key'], 'type' => 'government_id', 'id' => $unrelated->id, 'way_id' => $pending['suggestions'][0]['way_id']];
-    $this->postJson('/api/auth/roadmap-plan', [...$payload, 'resolution' => $invalid])->assertUnprocessable();
-    $chosen = $this->postJson('/api/auth/roadmap-plan', [...$payload, 'resolution' => journeyChoose($pending, $pending['suggestions'][0])])->assertOk()->json('data');
-    expect(journeyPending($chosen))->toBe([])->and(array_column($chosen['steps'], 'name'))->toBe(['PSA Birth Certificate', 'Accepted guided ID', 'Philippine Passport']);
-    expect($this->postJson('/api/auth/roadmap-plan', $payload)->assertOk()->json('data'))->toBe($chosen);
-    expect($resident->ownedGovernmentIds()->count())->toBe(0)->and($resident->ownedDocuments()->count())->toBe(0)
+    $saved = $this->postJson('/api/auth/journeys', $payload)->assertCreated()->json('data');
+    $pending = journeyPending($saved['plan'])[0];
+    $url = '/api/auth/journeys/'.$saved['id'];
+    expect($pending['suggestions'])->toBe([])
+        ->and($pending['accepted_ways'][0]['items'][0]['already_owned'])->toBeTrue()
+        ->and($saved['progress_percentage'])->toBe(0);
+
+    $choice = journeyItem($pending, 'Unavailable reference');
+    $this->putJson($url.'/resolution', ['resolution' => [...$choice, 'evidence_id' => $other->id]])->assertUnprocessable();
+    $completed = $this->putJson($url.'/resolution', ['resolution' => $choice])->assertOk()->json('data');
+    expect(journeyPending($completed['plan']))->toBe([])
+        ->and($completed['progress_percentage'])->toBe(50)
+        ->and($this->getJson('/api/auth/journeys')->assertOk()->json('data.0'))->toBe($completed);
+    $this->postJson('/api/auth/roadmap-plan', [...$payload, 'start_fresh' => true])->assertOk();
+    $undone = $this->putJson($url.'/resolution', ['resolution' => [...$choice, 'unconfirm' => true]])->assertOk()->json('data');
+    expect(journeyPending($undone['plan']))->toHaveCount(1)
+        ->and($undone['progress_percentage'])->toBe(0)
+        ->and($resident->ownedGovernmentIds()->pluck('government_ids.id')->all())->toBe([$reference->id])
         ->and(DB::table('government_id_requirement_items')->get()->toJson())->toBe($snapshot)
         ->and(DB::table('resident_id_preparations')->count())->toBe(0);
-    $other = User::factory()->create();
-    expect(journeyPending(app(RoadmapPlanner::class)->build($other, [$passport->id])))->toHaveCount(1);
-    // Exact Inventory ownership satisfies any accepted ID, including reference-only IDs.
-    $resident->ownedGovernmentIds()->attach($reference);
-    $resident->ownedDocuments()->attach($birth);
-    $owned = $this->postJson('/api/auth/roadmap-plan', $payload)->assertOk()->json('data');
-    expect(array_column($owned['steps'], 'name'))->toBe(['Philippine Passport']);
 });
 
-it('counts Choose N distinctly and never combines matches across OR ways', function () {
+
+it('counts distinct confirmed items within one OR way and requires its qualification scope', function () {
     $resident = User::factory()->create();
     $target = Document::create(['name' => 'Target']);
     $a = GovernmentId::create(['name' => 'A']);
     $b = GovernmentId::create(['name' => 'B']);
     $c = Document::create(['name' => 'C']);
-    $d = Document::create(['name' => 'D']);
-    journeyGroup(journeySet($target), [['count' => 2, 'items' => [$a, $b, $a]], ['count' => 2, 'items' => [$c, $d]]]);
-    $resident->ownedGovernmentIds()->attach($a);
+    $resident->ownedGovernmentIds()->attach([$a->id, $b->id]);
     $resident->ownedDocuments()->attach($c);
+    journeyGroup(journeySet($target), [
+        ['count' => 2, 'items' => [$a, $a, $b], 'qualification' => 'photo_signature', 'scope' => 'at_least_one'],
+        ['count' => 2, 'items' => [$c, 'Other evidence']],
+    ]);
     $planner = app(RoadmapPlanner::class);
-    $plan = $planner->build($resident, [], [$target->id]);
+    $pending = journeyPending($planner->build($resident, [], [$target->id]))[0];
+    $first = journeyItem($pending, 'A', attributes: ['qualifies' => false]);
+    $plan = $planner->build($resident, [], [$target->id], $first);
     $pending = journeyPending($plan)[0];
-    expect($pending['remaining_count'])->toBe(1)->and(array_column($pending['suggestions'], 'name'))->toBe(['B', 'D']);
-    $chosen = $planner->build($resident, [], [$target->id], journeyChoose($pending, $pending['suggestions'][0]));
-    expect(journeyPending($chosen))->toBe([])->and(array_column($chosen['steps'], 'name'))->toBe(['B', 'Target']);
-    $b->update(['guidance_mode' => 'informational_only']);
-    $changed = $planner->build($resident, [], [$target->id]);
-    expect(journeyPending($changed))->toHaveCount(1)->and(array_column($changed['steps'], 'name'))->not->toContain('B');
+    $duplicate = $pending['accepted_ways'][0]['items'][1]['item_id'];
+    $plan = $planner->build($resident, [], [$target->id], [...$first, 'item_id' => $duplicate]);
+    expect(journeyPending($plan)[0]['remaining_count'])->toBe(1);
+    $plan = $planner->build($resident, [], [$target->id], journeyItem(journeyPending($plan)[0], 'C', 1));
+    expect(journeyPending($plan))->toHaveCount(1);
+    $plan = $planner->build($resident, [], [$target->id], $first);
+    $second = journeyItem(journeyPending($plan)[0], 'B', attributes: ['qualifies' => false]);
+    $plan = $planner->build($resident, [], [$target->id], $second);
+    expect(journeyPending($plan))->toHaveCount(1);
+    $plan = $planner->build($resident, [], [$target->id], [...$second, 'qualifies' => true]);
+    expect(journeyPending($plan))->toBe([]);
 });
+
 
 it('keeps a Choose N placeholder until enough options are selected from one way', function () {
     $resident = User::factory()->create();
@@ -122,7 +220,8 @@ it('keeps a Choose N placeholder until enough options are selected from one way'
     expect(journeyPending($plan)[0]['remaining_count'])->toBe(1)->and(array_column($plan['steps'], 'name'))->toBe(['A', 'Accepted evidence', 'Choose two target']);
     $pending = journeyPending($plan)[0];
     $plan = $planner->build($resident, [$target->id], [], journeyChoose($pending, $pending['suggestions'][0]));
-    expect(journeyPending($plan))->toBe([])->and(array_column($plan['steps'], 'name'))->toBe(['A', 'B', 'Choose two target']);
+    expect(journeyPending($plan)[0]['preparation_status'])->toBe('planned')
+        ->and(journeyApplications($plan))->toBe(['A', 'B', 'Choose two target']);
 });
 
 it('requires and persists a request path without merging alternative checklists', function () {
@@ -139,11 +238,11 @@ it('requires and persists a request path without merging alternative checklists'
     $pending = journeyPending($plan)[0];
     expect($pending['kind'])->toBe('path')->and($pending['suggestions'])->toHaveCount(2);
     $plan = $planner->build($resident, [$target->id], [], journeyChoose($pending, $pending['suggestions'][1]));
-    expect(array_column($plan['steps'], 'name'))->toBe(['Renewal evidence', 'Target']);
+    expect(array_column(journeyPending($plan)[0]['accepted_ways'][0]['items'], 'name'))->toBe(['Renewal evidence']);
     expect($planner->build($resident, [$target->id]))->toBe($plan);
     $renewal->groups()->delete();
     $renewal->delete();
-    expect(array_column($planner->build($resident, [$target->id])['steps'], 'name'))->toBe(['First-time evidence', 'Target']);
+    expect(array_column(journeyPending($planner->build($resident, [$target->id]))[0]['accepted_ways'][0]['items'], 'name'))->toBe(['First-time evidence']);
 });
 
 it('uses verifiable age conditions and leaves unknown conditions qualifications and custom items manual', function () {
@@ -159,9 +258,11 @@ it('uses verifiable age conditions and leaves unknown conditions qualifications 
     journeyGroup($adult, [['items' => ['Printed form']]]);
     $resident->ownedDocuments()->attach($evidence);
     $plan = app(RoadmapPlanner::class)->build($resident, [$target->id]);
-    expect(array_column($plan['steps'], 'name'))->toBe(['Accepted evidence', 'Target'])
-        ->and($plan['steps'][0]['manual_preparation'])->toBeTrue()
-        ->and($plan['steps'][1]['prerequisite_readiness']['manual'])->toBe(3);
+    $pending = journeyPending($plan);
+    expect($pending)->toHaveCount(3)
+        ->and($pending[0]['condition_needs_review'])->toBeTrue()
+        ->and($pending[1]['accepted_ways'][0]['qualification_label'])->toContain('valid')
+        ->and($pending[2]['accepted_ways'][0]['items'][0]['can_confirm'])->toBeTrue();
     $unknown = User::factory()->create(['date_of_birth' => null]);
     expect(journeyPending(app(RoadmapPlanner::class)->build($unknown, [$target->id]))[0]['kind'])->toBe('path');
 });
@@ -186,7 +287,7 @@ it('ranks actual accepted options by missing prerequisites depth and distinct ad
     $pending = journeyPending(app(RoadmapPlanner::class)->build($resident, [$target->id]))[0];
     expect(array_column($pending['suggestions'], 'name'))->toBe(['Z simple', 'B shallow', 'A deep', 'A wide']);
     $chosen = app(RoadmapPlanner::class)->build($resident, [$target->id], [], journeyChoose($pending, $pending['suggestions'][2]));
-    expect(array_column($chosen['steps'], 'name'))->toBe(['Dependency C', 'Dependency B', 'A deep', 'Target']);
+    expect(journeyApplications($chosen))->toBe(['Dependency C', 'Dependency B', 'A deep', 'Target']);
 });
 
 it('does not infer any Passport dependency without structured links', function () {
@@ -220,7 +321,7 @@ it('does not retain extra acquisitions when the CMS reduces the current Choose N
         $plan = $planner->build($resident, [], [$target->id], journeyChoose($pending, $pending['suggestions'][0]));
     }
     $group->ways()->sole()->update(['required_count' => 1]);
-    expect(array_column($planner->build($resident, [], [$target->id])['steps'], 'name'))->toBe(['A', 'Target']);
+    expect(journeyApplications($planner->build($resident, [], [$target->id])))->toBe(['A', 'Target']);
 });
 
 it('breaks ranking ties by additional distinct acquisitions after missing count and depth', function () {
@@ -258,7 +359,7 @@ it('supports older direct-group Choose 1 items and persists a selection with no 
     $this->actingAs($resident)->postJson('/api/auth/roadmap-plan', [
         'target_document_ids' => [$target->id], 'resolution' => journeyChoose($pending, $pending['suggestions'][0]),
     ])->assertOk()->assertJsonPath('data.steps.0.name', 'A');
-    expect(array_column($planner->build($resident, [], [$target->id])['steps'], 'name'))->toBe(['A', 'Older target']);
+    expect(journeyApplications($planner->build($resident, [], [$target->id])))->toBe(['A', 'Older target']);
 });
 
 // Shaped like the live catalog, where these three accept each other as alternatives.
@@ -278,34 +379,37 @@ function mutualAlternativesCatalog(): array
     return compact('psa', 'sss', 'passport', 'philsys', 'postal');
 }
 
-it('reuses shared accepted evidence across combined targets without duplicate prompts', function () {
+it('offers shared evidence without adding it before an explicit choice', function () {
     $c = mutualAlternativesCatalog();
     $resident = User::factory()->create();
-    $plan = app(RoadmapPlanner::class)->build($resident, [$c['postal']->id, $c['passport']->id, $c['philsys']->id]);
-    $names = array_column($plan['steps'], 'name');
-    expect(journeyPending($plan))->toBe([])->and($plan['blocked'])->toBeFalse()
-        ->and(array_count_values($names)['PSA Birth Certificate'])->toBe(1);
-    foreach (['PhilSys National ID', 'Postal ID', 'Philippine Passport'] as $target) {
-        expect(array_search('PSA Birth Certificate', $names))->toBeLessThan(array_search($target, $names));
-    }
-    expect(DB::table('resident_journey_resolutions')->count())->toBe(0)
-        ->and($resident->ownedDocuments()->count())->toBe(0);
+    $planner = app(RoadmapPlanner::class);
+    $targets = [$c['postal']->id, $c['passport']->id, $c['philsys']->id];
+    $plan = $planner->build($resident, $targets);
+    expect(journeyApplications($plan))->not->toContain('PSA Birth Certificate');
+    $pending = collect(journeyPending($plan))->firstWhere('name', 'PSA Birth Certificate');
+    $chosen = $planner->build($resident, $targets, [], journeyChoose($pending, $pending['suggestions'][0]));
+    expect(array_count_values(journeyApplications($chosen))['PSA Birth Certificate'])->toBe(1);
+    $shared = collect(journeyPending($chosen))
+        ->firstWhere('owner_key', 'government_id:'.$c['postal']->id);
+    expect(collect($shared['suggestions'])->firstWhere('name', 'PSA Birth Certificate')['in_journey'])->toBeTrue();
 });
 
-it('automatically orders Birth Certificate then PhilSys then Passport when those complete CMS combinations apply', function () {
+
+it('orders Birth Certificate then PhilSys then Passport after the choices are approved', function () {
     $c = mutualAlternativesCatalog();
     $resident = User::factory()->create();
     $planner = app(RoadmapPlanner::class);
     $targets = [$c['passport']->id, $c['philsys']->id];
     $plan = $planner->build($resident, $targets);
-    expect(array_column($plan['steps'], 'name'))->toBe(['PSA Birth Certificate', 'PhilSys National ID', 'Philippine Passport'])
-        ->and(journeyPending($plan))->toBe([])->and($plan['blocked'])->toBeFalse();
-    expect($planner->build($resident, array_reverse($targets))['steps'])->toBe($plan['steps']);
-    $philsys = collect($plan['steps'])->firstWhere('name', 'PhilSys National ID');
-    expect(array_column($philsys['prerequisites'], 'name'))->toBe(['PSA Birth Certificate']);
-    $passport = collect($plan['steps'])->firstWhere('name', 'Philippine Passport');
-    expect(array_column($passport['prerequisites'], 'name'))->toContain('PhilSys National ID');
+    foreach (['Proof of Identity' => 'PSA Birth Certificate', 'Valid ID' => 'PhilSys National ID'] as $group => $name) {
+        $pending = collect(journeyPending($plan))->firstWhere('name', $group);
+        $plan = $planner->build($resident, $targets, [], journeyChoose($pending, collect($pending['suggestions'])->firstWhere('name', $name)));
+    }
+    expect(journeyApplications($plan))->toBe(['PSA Birth Certificate', 'PhilSys National ID', 'Philippine Passport'])
+        ->and($plan['blocked'])->toBeFalse()
+        ->and($planner->build($resident, array_reverse($targets))['steps'])->toBe($plan['steps']);
 });
+
 
 it('preserves an explicit saved non-roadmap alternative instead of replacing it with an automatic choice', function () {
     $c = mutualAlternativesCatalog();
@@ -330,15 +434,16 @@ it('preserves an explicit saved non-roadmap alternative instead of replacing it 
     expect(DB::table('resident_journey_resolutions')->where('journey_key', hash('sha256', json_encode($keys)))->value('selections'))->toBe($saved);
 });
 
-it('leaves owned requirements out of the roadmap and satisfies choices from Inventory', function () {
+it('retains owned requirements for explicit confirmation without adding acquisitions', function () {
     $c = mutualAlternativesCatalog();
     $resident = User::factory()->create();
     $resident->ownedDocuments()->attach($c['psa']);
     $resident->ownedGovernmentIds()->attach($c['sss']);
 
     $plan = app(RoadmapPlanner::class)->build($resident, [$c['passport']->id, $c['philsys']->id]);
-    $names = array_column($plan['steps'], 'name');
-    expect($names)->not->toContain('PSA Birth Certificate')->not->toContain('MySSS Card')->not->toContain('Valid ID');
+    $pending = collect(journeyPending($plan))->firstWhere('name', 'Valid ID');
+    expect(journeyApplications($plan))->not->toContain('PSA Birth Certificate', 'MySSS Card')
+        ->and(collect($pending['accepted_ways'][0]['items'])->firstWhere('name', 'MySSS Card')['already_owned'])->toBeTrue();
 });
 
 it('marks a selected target the resident owns instead of planning its acquisition', function () {
@@ -349,8 +454,8 @@ it('marks a selected target the resident owns instead of planning its acquisitio
     $plan = app(RoadmapPlanner::class)->build($resident, [$c['philsys']->id, $c['postal']->id]);
     $philsys = collect($plan['steps'])->firstWhere('name', 'PhilSys National ID');
     expect($philsys['already_owned'])->toBeTrue()->and($philsys['selected'])->toBeTrue()->and($philsys['blocked'])->toBeFalse();
-    // Its own requirements are not needed, and it already satisfies Postal ID.
-    expect(array_column($plan['steps'], 'name'))->toBe(['PhilSys National ID', 'Postal ID']);
+    expect(journeyApplications($plan))->toBe(['PhilSys National ID', 'Postal ID'])
+        ->and(journeyPending($plan))->toHaveCount(1);
 });
 
 it('uses processing time only between independent items with equal steps', function () {
@@ -412,12 +517,12 @@ it('uses Inventory before an accepted shared roadmap acquisition', function () {
     $resident->ownedGovernmentIds()->attach($c['sss']);
     $plan = app(RoadmapPlanner::class)->build($resident, [$c['passport']->id, $c['philsys']->id]);
     $passport = collect($plan['steps'])->firstWhere('name', 'Philippine Passport');
-    expect(journeyPending($plan))->toBe([])
+    expect(journeyPending($plan))->not->toBe([])
         ->and(array_column($passport['prerequisites'], 'name'))->not->toContain('PhilSys National ID')
         ->and(array_column($plan['steps'], 'name'))->not->toContain('MySSS Card');
 });
 
-it('reuses arbitrary documents already acquired for another target and enforces completion order', function () {
+it('reuses one explicitly planned document across two targets and waits for its milestone', function () {
     $resident = User::factory()->create();
     $a = GovernmentId::create(['name' => 'Target A']);
     $b = GovernmentId::create(['name' => 'Target B']);
@@ -425,31 +530,70 @@ it('reuses arbitrary documents already acquired for another target and enforces 
     $other = Document::create(['name' => 'Other proof']);
     journeyGroup(journeySet($a), [['items' => [$evidence]]]);
     journeyGroup(journeySet($b), [['items' => [$evidence, $other]]]);
-    $snapshot = DB::table('government_id_requirement_items')->get()->toJson();
-    $payload = ['target_government_id_ids' => [$b->id, $a->id]];
-    $saved = $this->actingAs($resident)->postJson('/api/auth/journeys', $payload)->assertCreated()->json('data');
-    $names = array_column($saved['plan']['steps'], 'name');
-    expect($names)->toBe(['Shared proof', 'Target A', 'Target B']);
-    $path = '/api/auth/journeys/'.$saved['id'].'/completion';
-    $this->putJson($path, ['step_identity' => 'government_id:'.$b->id])->assertUnprocessable();
-    $this->putJson($path, ['step_identity' => 'document:'.$evidence->id])->assertOk();
-    $this->putJson($path, ['step_identity' => 'government_id:'.$b->id])->assertOk();
-    expect(DB::table('government_id_requirement_items')->get()->toJson())->toBe($snapshot)
-        ->and(DB::table('resident_journey_resolutions')->count())->toBe(0);
+    $saved = $this->actingAs($resident)->postJson('/api/auth/journeys', ['target_government_id_ids' => [$a->id, $b->id]])->assertCreated()->json('data');
+    $url = '/api/auth/journeys/'.$saved['id'];
+    foreach ([$a, $b] as $target) {
+        $pending = collect(journeyPending($saved['plan']))->firstWhere('owner_key', 'government_id:'.$target->id);
+        $option = collect($pending['suggestions'])->firstWhere('name', 'Shared proof');
+        expect($option['in_journey'])->toBe($target === $b);
+        $saved = $this->putJson($url.'/resolution', ['resolution' => journeyChoose($pending, $option)])->assertOk()->json('data');
+    }
+    expect(journeyApplications($saved['plan']))->toBe(['Shared proof', 'Target A', 'Target B']);
+    $this->putJson($url.'/completion', ['step_identity' => 'government_id:'.$b->id])->assertUnprocessable();
+    $acquired = $this->putJson($url.'/completion', ['step_identity' => 'document:'.$evidence->id])->assertOk()->json('data');
+    expect(array_column(journeyPending($acquired['plan']), 'preparation_status'))->toBe(['satisfied', 'satisfied']);
+    $this->putJson($url.'/completion', ['step_identity' => 'government_id:'.$b->id])->assertOk();
+    $undone = $this->putJson($url.'/completion', ['step_identity' => 'document:'.$evidence->id, 'completed' => false])->assertOk()->json('data');
+    expect(array_column(journeyPending($undone['plan']), 'preparation_status'))->toBe(['planned', 'planned'])
+        ->and($resident->ownedDocuments()->count())->toBe(0);
 });
 
-it('combines owned and planned distinct items within a Choose N way', function () {
+
+it('requires a qualification after an acquisition and reopens it when the milestone is undone', function () {
+    $resident = User::factory()->create();
+    $target = GovernmentId::create(['name' => 'Qualified target']);
+    $evidence = GovernmentId::create(['name' => 'Photo ID']);
+    journeyGroup(journeySet($target), [['items' => [$evidence], 'qualification' => 'photo_signature']]);
+    $saved = $this->actingAs($resident)->postJson('/api/auth/journeys', [
+        'target_government_id_ids' => [$target->id],
+    ])->assertCreated()->json('data');
+    $url = '/api/auth/journeys/'.$saved['id'];
+    $group = journeyPending($saved['plan'])[0];
+    $saved = $this->putJson($url.'/resolution', ['resolution' => journeyChoose($group, $group['suggestions'][0])])
+        ->assertOk()->json('data');
+    $group = journeyPending($saved['plan'])[0];
+    $choice = journeyItem($group, 'Photo ID', attributes: ['qualifies' => true]);
+    $this->putJson($url.'/resolution', ['resolution' => $choice])->assertUnprocessable();
+    $milestone = ['step_identity' => 'government_id:'.$evidence->id];
+    $saved = $this->putJson($url.'/completion', $milestone)->assertOk()->json('data');
+    expect(journeyPending($saved['plan'])[0]['accepted_ways'][0]['items'][0]['can_confirm'])->toBeTrue();
+    $this->putJson($url.'/resolution', ['resolution' => [...$choice, 'qualifies' => false]])->assertUnprocessable();
+    $saved = $this->putJson($url.'/resolution', ['resolution' => $choice])->assertOk()->json('data');
+    expect($saved['progress_percentage'])->toBe(67)
+        ->and(journeyApplications($saved['plan']))->toBe(['Photo ID', 'Qualified target']);
+    $saved = $this->putJson($url.'/completion', [...$milestone, 'completed' => false])->assertOk()->json('data');
+    $owner = collect($saved['plan']['steps'])->firstWhere('name', 'Qualified target');
+    expect($saved['progress_percentage'])->toBe(0)
+        ->and($owner['confirmed_preparation'][0]['preparation_status'])->toBe('planned')
+        ->and($resident->ownedGovernmentIds()->count())->toBe(0);
+});
+
+it('combines confirmed Inventory and approved acquisition within a Choose N way', function () {
     $resident = User::factory()->create();
     $target = GovernmentId::create(['name' => 'Choose two']);
     $owned = Document::create(['name' => 'Owned proof']);
     $planned = Document::create(['name' => 'Planned proof']);
-    $unused = Document::create(['name' => 'Unused proof']);
     $resident->ownedDocuments()->attach($owned);
-    journeyGroup(journeySet($target), [['count' => 2, 'items' => [$owned, $planned, $planned, $unused]]]);
-    $plan = app(RoadmapPlanner::class)->build($resident, [$target->id], [$planned->id]);
-    expect(journeyPending($plan))->toBe([])
-        ->and(array_column($plan['steps'], 'name'))->toBe(['Planned proof', 'Choose two']);
+    journeyGroup(journeySet($target), [['count' => 2, 'items' => [$owned, $planned, $planned]]]);
+    $planner = app(RoadmapPlanner::class);
+    $pending = journeyPending($planner->build($resident, [$target->id]))[0];
+    $plan = $planner->build($resident, [$target->id], [], journeyChoose($pending, $pending['suggestions'][0]));
+    expect(journeyPending($plan)[0]['remaining_count'])->toBe(1);
+    $plan = $planner->build($resident, [$target->id], [], journeyItem(journeyPending($plan)[0], 'Owned proof'));
+    expect(journeyPending($plan)[0]['preparation_status'])->toBe('planned')
+        ->and(journeyApplications($plan))->toBe(['Planned proof', 'Choose two']);
 });
+
 
 it('does not pool planned items across OR ways or count a duplicate twice', function () {
     $resident = User::factory()->create();
@@ -473,11 +617,12 @@ it('never automatically chooses an included option that depends on its owner', f
     journeyGroup(journeySet($a), [['items' => [$b, $proof]]]);
     journeyGroup(journeySet($b), [['items' => [$a]]]);
     $plan = app(RoadmapPlanner::class)->build($resident, [$a->id, $b->id], [$proof->id]);
-    expect($plan['blocked'])->toBeFalse()->and(journeyPending($plan))->toBe([])
-        ->and(array_column($plan['steps'], 'name'))->toBe(['Safe proof', 'Target A', 'Target B']);
+    $pending = collect(journeyPending($plan))->firstWhere('owner_key', 'government_id:'.$a->id);
+    expect($plan['blocked'])->toBeFalse()->and(journeyPending($plan))->toHaveCount(2)
+        ->and(array_column($pending['suggestions'], 'name'))->toBe(['Safe proof']);
 });
 
-it('checks the graph after every automatic choice to prevent mutual cycles', function () {
+it('checks the graph after each approved choice to prevent mutual cycles', function () {
     $resident = User::factory()->create();
     $a = GovernmentId::create(['name' => 'Target A']);
     $b = GovernmentId::create(['name' => 'Target B']);
@@ -486,9 +631,12 @@ it('checks the graph after every automatic choice to prevent mutual cycles', fun
     journeyGroup(journeySet($a), [['items' => [$b, $x]]]);
     journeyGroup(journeySet($b), [['items' => [$a, $y]]]);
     $plan = app(RoadmapPlanner::class)->build($resident, [$a->id, $b->id]);
-    expect($plan['blocked'])->toBeFalse()->and(journeyPending($plan))->toHaveCount(1);
-    $pending = journeyPending($plan)[0];
-    expect(array_column($pending['suggestions'], 'name'))->toBe(['Extra Y']);
+    $pending = collect(journeyPending($plan))->firstWhere('owner_key', 'government_id:'.$a->id);
+    $option = collect($pending['suggestions'])->firstWhere('name', 'Target B');
+    $plan = app(RoadmapPlanner::class)->build($resident, [$a->id, $b->id], [], journeyChoose($pending, $option));
+    $remaining = collect(journeyPending($plan))->firstWhere('owner_key', 'government_id:'.$b->id);
+    expect($plan['blocked'])->toBeFalse()
+        ->and(array_column($remaining['suggestions'], 'name'))->toBe(['Extra Y']);
 });
 
 it('marks shared prerequisites as already in the roadmap even when a Choose N group remains unresolved', function () {
@@ -499,62 +647,35 @@ it('marks shared prerequisites as already in the roadmap even when a Choose N gr
     $x = Document::create(['name' => 'Extra proof']);
     journeyGroup(journeySet($a), [['items' => [$e]]]);
     journeyGroup(journeySet($b), [['count' => 2, 'items' => [$e, $x, 'Manual evidence']]]);
-    $pending = journeyPending(app(RoadmapPlanner::class)->build($resident, [$a->id, $b->id]))[0];
+    $plan = app(RoadmapPlanner::class)->build($resident, [$a->id, $b->id], [$e->id]);
+    $pending = collect(journeyPending($plan))->firstWhere('owner_key', 'government_id:'.$b->id);
     $option = collect($pending['suggestions'])->firstWhere('name', 'Shared proof');
     expect($option['in_journey'])->toBeTrue()->and($option['already_owned'])->toBeFalse();
 });
 
-it('preserves the current PhilSys Birth Certificate plus manual-ID combination and avoids the Passport loop', function () {
-    $c = mutualAlternativesCatalog();
+it('keeps birth evidence and custom photo evidence together without merging OR ways', function () {
     $resident = User::factory()->create();
-    // The live CMS requires BOTH these items, not Birth Certificate alone.
-    $c['philsys']->requirementSets()->delete();
-    $group = journeyGroup(journeySet($c['philsys']), [
-        ['count' => 2, 'items' => [$c['psa'], 'Government-issued photo ID with signature']],
-        ['items' => [$c['passport']]], ['items' => [$c['postal']]],
-    ], ['title' => 'Proof of Identity / Supporting Document']);
-    $plan = app(RoadmapPlanner::class)->build($resident, [$c['philsys']->id, $c['passport']->id]);
-    expect($plan['blocked'])->toBeFalse()->and(journeyPending($plan))->toHaveCount(1);
-    $proof = journeyPending($plan)[0];
-    expect($proof['name'])->toBe('Proof of Identity / Supporting Document')
-        ->and(array_column($proof['suggestions'], 'name'))->not->toContain('Philippine Passport');
-    $shared = collect($proof['suggestions'])->firstWhere('name', 'PSA Birth Certificate');
-    expect($shared['in_journey'])->toBeTrue();
-    $names = array_column($plan['steps'], 'name');
-    expect($shared['remaining_count'])->toBe(2);
-    expect(array_search('PSA Birth Certificate', $names))->toBeLessThan(array_search('Philippine Passport', $names));
-    $philsys = collect($plan['steps'])->firstWhere('name', 'PhilSys National ID');
-    expect(array_column($philsys['prerequisites'], 'name'))->not->toContain('PSA Birth Certificate');
-    expect($proof['suggestions'])->not->toBe([]);
-
-    // A saved partial two-item choice must not hide valid alternate ways.
-    $partial = app(RoadmapPlanner::class)->build($resident, [$c['philsys']->id, $c['passport']->id], [], journeyChoose($proof, $shared));
-    $remaining = journeyPending($partial)[0];
-    expect($remaining['manual_preparation'])->toBeFalse()
-        ->and(array_column($remaining['suggestions'], 'name'))->toContain('Postal ID');
-    $manual = collect($remaining['suggestions'])->firstWhere('type', 'manual');
-    expect($manual['name'])->toBe('Government-issued photo ID with signature');
-    $confirmed = app(RoadmapPlanner::class)->build($resident, [$c['philsys']->id, $c['passport']->id], [], journeyChoose($remaining, $manual));
-    expect(journeyPending($confirmed))->toBe([])
-        ->and(array_column($confirmed['saved_choices'], 'selected'))->toContain('PSA Birth Certificate, Government-issued photo ID with signature');
-
-    // Simulate the user's CMS correction in the isolated test database:
-    // add a separate complete Birth Certificate-only alternative.
-    $way = $group->ways()->create(['required_count' => 1, 'qualification_type' => 'none']);
-    $item = $group->items()->make(['type' => 'document', 'document_id' => $c['psa']->id]);
-    $item->requirement_way_id = $way->id;
-    $item->save();
-    $snapshot = DB::table('government_id_requirement_items')->get()->toJson();
-    $updated = app(RoadmapPlanner::class)->build($resident, [$c['philsys']->id, $c['passport']->id]);
-    expect(array_column($updated['steps'], 'name'))->toBe(['PSA Birth Certificate', 'PhilSys National ID', 'Philippine Passport'])
-        ->and(journeyPending($updated))->toBe([])
-        ->and($updated['blocked'])->toBeFalse()
-        ->and(DB::table('government_id_requirement_items')->get()->toJson())->toBe($snapshot)
-        ->and(DB::table('resident_journey_resolutions')->count())->toBe(1);
-
+    $target = GovernmentId::create(['name' => 'Combined target']);
+    $birth = Document::create(['name' => 'Birth evidence']);
+    $alternate = GovernmentId::create(['name' => 'Primary ID']);
+    $resident->ownedDocuments()->attach($birth);
+    journeyGroup(journeySet($target), [
+        ['count' => 2, 'items' => [$birth, 'Government-issued photo ID with signature']],
+        ['items' => [$alternate]],
+    ]);
+    $planner = app(RoadmapPlanner::class);
+    $pending = journeyPending($planner->build($resident, [$target->id]))[0];
+    $plan = $planner->build($resident, [$target->id], [], journeyItem($pending, 'Birth evidence'));
+    $remaining = journeyPending($plan)[0];
+    expect($remaining['remaining_count'])->toBe(1)
+        ->and(array_column($remaining['suggestions'], 'name'))->toContain('Primary ID');
+    $plan = $planner->build($resident, [$target->id], [], journeyItem($remaining, 'Government-issued photo ID with signature'));
+    expect(journeyPending($plan))->toBe([])
+        ->and($resident->ownedGovernmentIds()->count())->toBe(0);
 });
 
-it('encodes any valid government ID and matches eligible Inventory without requiring manual confirmation', function (string $model, string $route) {
+
+it('encodes any valid government ID and offers eligible Inventory and requires valid-ID confirmation', function (string $model, string $route) {
     $resident = User::factory()->create();
     $target = $model::create(['name' => 'PhilHealth membership']);
     $nationalId = GovernmentId::create(['name' => 'Philippine Identification System (PhilSys National ID)']);
@@ -596,15 +717,19 @@ it('encodes any valid government ID and matches eligible Inventory without requi
     expect(journeyPending($build()))->toHaveCount(1);
 
     $resident->ownedGovernmentIds()->attach($nationalId);
-    $plan = $build();
-    expect(journeyPending($plan))->toBe([])
-        ->and(data_get($plan, 'steps.0.prerequisites.0.status'))->toBe('satisfied')
-        ->and(data_get($plan, 'steps.0.prerequisites.0.name'))->toContain('Use your '.$nationalId->name, 'Photocopy');
-
+    $pending = journeyPending($build())[0];
+    $way = $pending['accepted_ways'][0];
+    $generic = collect($way['items'])->firstWhere('type', 'any_valid_id');
+    expect(array_column($generic['inventory_candidates'], 'id'))->toBe([$nationalId->id])
+        ->and($generic['submission_label'])->toContain('Photocopy');
+    $choice = journeyItem($pending, $generic['name'], attributes: ['evidence_id' => $nationalId->id, 'qualifies' => true]);
+    $confirmed = app(RoadmapPlanner::class)->build(
+        $resident, $target instanceof GovernmentId ? [$target->id] : [],
+        $target instanceof Document ? [$target->id] : [], $choice,
+    );
+    expect(journeyPending($confirmed))->toBe([]);
     $resident->ownedGovernmentIds()->detach($nationalId);
-    $resident->ownedDocuments()->attach($birth);
-    expect(journeyPending($build()))->toBe([])
-        ->and(data_get($build(), 'steps.0.prerequisites.0.status'))->toBe('satisfied');
+    expect(journeyPending($build()))->toHaveCount(1);
 })->with([
     'government ID' => [GovernmentId::class, 'government-ids'],
     'document' => [Document::class, 'documents'],

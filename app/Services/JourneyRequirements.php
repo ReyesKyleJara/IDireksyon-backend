@@ -7,18 +7,9 @@ use App\Models\GovernmentIdRequirementItem;
 /** Read-only interpretation of the existing resident Requirements projection. */
 class JourneyRequirements
 {
-    /** Conditions a resident can confirm about an accepted item. Custom wording stays manual. */
-    public const CONFIRMABLE_QUALIFICATIONS = ['unexpired', 'current_address', 'photo', 'signature', 'photo_signature'];
-
-    public static function confirmable(array $way): bool
-    {
-        return in_array($way['qualification_type'], self::CONFIRMABLE_QUALIFICATIONS, true);
-    }
-
-    /** Ways that can guide a choice. Ownership alone only satisfies an unqualified way. */
     public static function usable(array $way): bool
     {
-        return $way['required_count'] >= 1 && ($way['qualification_type'] === 'none' || self::confirmable($way));
+        return $way['required_count'] >= 1;
     }
 
     public static function itemKey(array $item): ?string
@@ -54,10 +45,10 @@ class JourneyRequirements
             ], true);
     }
 
+    /** Guided accepted evidence may be explicitly acquired even when excluded from automatic sequencing. */
     public static function suggestible(array $record): bool
     {
         return $record['guidance_mode'] === 'guided'
-            && $record['include_in_smart_sequencing']
             && $record['application_availability'] === 'available';
     }
 
@@ -65,229 +56,193 @@ class JourneyRequirements
     {
         $rows = [];
         $pending = [];
+        $satisfied = [];
         if (! $sets) {
-            return compact('rows', 'pending');
+            return compact('rows', 'pending', 'satisfied');
         }
 
-        // Unknown age/custom audience does not silently choose an application path.
         $sets = array_values(array_filter($sets, fn ($set) => $this->audience($set, $age) !== false));
-        $chosen = $selections['paths'][$owner] ?? null;
-        $set = collect($sets)->firstWhere('id', $chosen);
+        $set = collect($sets)->firstWhere('id', $selections['paths'][$owner] ?? null);
         if (! $set && count($sets) === 1 && $this->audience($sets[0], $age) === true) {
             $set = $sets[0];
         }
         if (! $set) {
-            $options = array_values(array_map(fn ($set) => [
-                'set_id' => $set['id'], 'name' => $set['display_label'].(filled($set['path_label'] ?? null) ? ' — '.$set['path_label'] : ''),
+            $options = array_map(fn ($set) => [
+                'set_id' => $set['id'],
+                'name' => $set['display_label'].(filled($set['path_label'] ?? null) ? ' — '.$set['path_label'] : ''),
                 'needs_review' => $this->audience($set, $age) === null,
-            ], $sets));
-            if ($options) {
-                $pending[] = [
-                    'key' => $owner.':path', 'kind' => 'path', 'owner_key' => $owner,
-                    'name' => 'Choose application requirements for '.$catalog[$owner]['name'], 'message' => 'Select the application and applicant checklist that applies to you.',
-                    'suggestions' => $options,
-                ];
-            } else {
-                $rows[] = $this->manual('Requirements', 'No saved requirement path matches the available applicant data. Review with the issuing office.');
-            }
+            ], $sets);
+            $pending[] = [
+                'key' => $owner.':path', 'kind' => 'path', 'owner_key' => $owner,
+                'name' => 'Choose application requirements for '.$catalog[$owner]['name'],
+                'message' => $options ? 'Select the checklist that applies to you.' : 'Check the applicable requirements with the issuing office.',
+                'suggestions' => $options,
+            ];
 
-            return compact('rows', 'pending');
+            return compact('rows', 'pending', 'satisfied');
         }
 
         foreach ($set['groups'] as $group) {
+            $key = $owner.':set:'.$set['id'].':group:'.$group['id'];
+            $saved = $selections['groups'][$key] ?? [];
             $label = $group['title'] ?: (collect($group['ways'])->flatMap(fn ($way) => $way['items'])->pluck('name')->unique()->implode(' / ') ?: 'Requirement options');
             $applies = match ($group['condition_type']) {
                 'always' => true,
                 'below_18' => $age === null ? null : $age < 18,
                 default => null,
             };
+            $conditionNeedsReview = $applies === null;
+            $applies ??= $saved['applies'] ?? null;
+            $entry = [
+                'key' => $key, 'kind' => 'requirement', 'owner_key' => $owner, 'set_id' => $set['id'], 'group_id' => $group['id'],
+                'name' => $label, 'condition_label' => $group['condition_label'] ?? null,
+                'condition_needs_review' => $conditionNeedsReview && $applies === null,
+                'suggestions' => [], 'accepted_ways' => [], 'planned_dependencies' => [], 'confirmed_acquisitions' => [],
+            ];
             if ($applies === false) {
-                continue;
-            }
-            if ($applies === null) {
-                $rows[] = $this->manual($label, 'Review applicability: '.($group['condition_label'] ?: 'Condition cannot be verified from the available data.'), 'conditional');
-
-                continue;
-            }
-
-            $key = $owner.':set:'.$set['id'].':group:'.$group['id'];
-            $ways = array_map(function ($way) use ($owned, $catalog, $owner) {
-                $items = [];
-                foreach ($way['items'] as $item) {
-                    $identity = self::itemKey($item) ?? 'manual:'.$item['id'];
-                    $items[$identity] = $item;
+                if ($conditionNeedsReview) {
+                    $satisfied[] = [...$entry, 'preparation_status' => 'not_applicable'];
                 }
-                $way['items_by_key'] = $items;
-                $way['owned'] = array_keys(array_intersect_key($items, $owned));
-                foreach ($items as $item) {
-                    if ($item['type'] !== GovernmentIdRequirementItem::ANY_VALID_ID || $way['qualification_type'] !== 'none') {
-                        continue;
-                    }
-                    foreach ($owned as $candidate => $_) {
-                        if ($candidate === $owner || isset($items[$candidate]) || ! ($catalog[$candidate]['_identity_option'] ?? false)) {
-                            continue;
-                        }
-                        $way['owned'][] = $candidate;
-                        $way['identity_match'] = 'Use your '.$catalog[$candidate]['name'].' (check that it’s still valid)';
-                        if (filled($item['submission_label'] ?? null)) {
-                            $way['identity_match'] .= ' · '.$item['submission_label'];
-                        }
-                        break;
-                    }
-                    break;
-                }
-                if ($way['required_count'] === 1 && collect($items)->contains(fn ($item) => $item['type'] === GovernmentIdRequirementItem::ANY_VALID_ID)) {
-                    foreach ($catalog as $candidate => $record) {
-                        if ($candidate === $owner || ! ($record['_identity_option'] ?? false) || ! self::suggestible($record)) {
-                            continue;
-                        }
-                        $items[$candidate] = [
-                            'id' => $candidate,
-                            'type' => 'government_id',
-                            'government_id_id' => $record['id'],
-                            'name' => $record['name'],
-                        ];
-                    }
-                    $way['items_by_key'] = $items;
-                }
-                $way['verifiable'] = $way['qualification_type'] === 'none';
-                $way['confirmable'] = self::confirmable($way);
-
-                return $way;
-            }, $group['ways']);
-            $confirmOwned = function (array $way) use (&$rows, &$pending, $key, $owner, $set, $group, $label) {
-                if ($way['confirmable'] && $way['owned']) {
-                    $rows[] = $this->manual($label, null, 'confirmation');
-                    $pending[] = $this->confirmation($key, $owner, $set['id'], $group['id'], $label, $way);
-                }
-            };
-
-            // OR ways are alternatives: never pool Inventory matches across ways.
-            $satisfied = collect($ways)->first(fn ($way) => $way['verifiable'] && $way['required_count'] > 0 && count($way['owned']) >= $way['required_count']);
-            if ($satisfied) {
-                $name = isset($satisfied['identity_match']) && count($satisfied['owned']) === $satisfied['required_count']
-                    ? $label.' — '.$satisfied['identity_match']
-                    : $label;
-                $rows[] = ['type' => 'requirement', 'id' => $group['id'], 'name' => $name, 'status' => 'satisfied', 'condition' => null];
 
                 continue;
             }
 
-            // Ownership is self-reported: only the resident can confirm a qualified item.
-            $confirmWay = collect($ways)->first(fn ($way) => $way['confirmable'] && $way['required_count'] > 0 && count($way['owned']) >= $way['required_count']);
-            if ($confirmWay) {
-                $confirmOwned($confirmWay);
-
-                continue;
-            }
-
-            // One way requiring every item is mandatory, even when some items are manual.
-            if (count($ways) === 1 && self::usable($ways[0]) && $ways[0]['required_count'] === count($ways[0]['items_by_key'])) {
-                foreach ($ways[0]['items_by_key'] as $itemKey => $item) {
-                    if ($item['type'] === GovernmentIdRequirementItem::ANY_VALID_ID && isset($ways[0]['identity_match'])) {
-                        $rows[] = ['type' => 'requirement', 'id' => $group['id'], 'name' => $ways[0]['identity_match'], 'status' => 'satisfied', 'condition' => null];
-                    } elseif (self::itemKey($item) === null) {
-                        $rows[] = $this->manual($item['name'], $item['instructions'] ?? null, 'task');
-                    } else {
-                        $rows[] = $this->linked($itemKey, $item['name'], $owned, $catalog);
-                    }
-                }
-                $confirmOwned($ways[0]);
-
-                continue;
-            }
-
-            $saved = $selections['groups'][$key] ?? [];
-            $savedWay = collect($ways)->first(fn ($way) => $way['id'] === ($saved['way_id'] ?? null) && self::usable($way));
-            $planned = [];
-            if ($savedWay) {
-                foreach ($saved['items'] ?? [] as $itemKey) {
-                    // CMS may lower Choose N after a choice was saved. Do not
-                    // retain unnecessary acquisitions beyond the current count.
-                    if (count(array_unique([...$savedWay['owned'], ...array_keys($planned)])) >= $savedWay['required_count']) {
-                        break;
-                    }
-                    if (str_starts_with($itemKey, 'manual:') && isset($savedWay['items_by_key'][$itemKey])) {
-                        $planned[$itemKey] = true;
-                    } elseif (isset($savedWay['items_by_key'][$itemKey], $catalog[$itemKey])
-                        && (isset($owned[$itemKey]) || self::suggestible($catalog[$itemKey]))) {
-                        $planned[$itemKey] = true;
-                    }
-                }
-            }
-            // A complete saved combination is final. An incomplete one must
-            // not hide other accepted ways (for example a linked document plus
-            // a custom photo-ID item with no further guided option).
-            if ($savedWay && count(array_unique([...$savedWay['owned'], ...array_keys($planned)])) >= $savedWay['required_count']) {
-                foreach (array_keys($planned) as $itemKey) {
-                    $rows[] = str_starts_with($itemKey, 'manual:')
-                        ? ['type' => 'custom', 'id' => null, 'name' => $savedWay['items_by_key'][$itemKey]['name'], 'status' => 'satisfied', 'condition' => null]
-                        : $this->linked($itemKey, $catalog[$itemKey]['name'], $owned, $catalog);
-                }
-                $confirmOwned($savedWay);
-                continue;
-            }
-            $activeWays = $ways;
-            $suggestions = [];
             $remaining = null;
-            $hasLinked = false;
-            foreach ($activeWays as $way) {
-                if (! self::usable($way)) {
+            $complete = false;
+            $awaitingAcquisition = false;
+            foreach ($group['ways'] as $way) {
+                $selected = ($saved['way_id'] ?? null) === $way['id'];
+                $qualified = $way['qualification_type'] !== 'none';
+                $every = $way['qualification_scope'] !== 'at_least_one';
+                $items = [];
+                $confirmed = [];
+                $eligible = [];
+                $confirmedAcquisitions = [];
+                foreach ($way['items'] as $item) {
+                    $identity = self::itemKey($item);
+                    $generic = $item['type'] === GovernmentIdRequirementItem::ANY_VALID_ID;
+                    $alreadyOwned = $identity !== null && isset($owned[$identity]);
+                    $plannedIdentity = $identity !== null && $selected && in_array($identity, $saved['items'] ?? [], true)
+                        ? $identity : null;
+                    $acquired = $plannedIdentity !== null && isset($selections['_completed_acquisitions'][$plannedIdentity]);
+                    $canConfirm = $alreadyOwned || $acquired || in_array($item['type'], ['custom', GovernmentIdRequirementItem::ANY_VALID_ID], true);
+                    $confirmationKey = 'item:'.$item['id'];
+                    $confirmation = $saved['confirmed'][$confirmationKey] ?? null;
+                    $evidence = $confirmation['identity'] ?? null;
+                    $candidates = [];
+                    if ($generic) {
+                        foreach (array_intersect_key($catalog, $owned) as $candidate => $record) {
+                            if ($candidate !== $owner && ($record['_identity_option'] ?? false)) {
+                                $candidates[] = ['id' => $record['id'], 'name' => $record['name']];
+                            }
+                        }
+                    }
+                    $identityMatches = $generic && str_starts_with($evidence ?? '', 'government_id:')
+                        ? collect($candidates)->contains(fn ($candidate) => 'government_id:'.$candidate['id'] === $evidence)
+                        : $evidence === ($identity ?? $item['type']);
+                    $attested = $identityMatches ? ($confirmation['qualified'] ?? null) : null;
+                    $oldManual = $selected && in_array('manual:'.$item['id'], $saved['items'] ?? [], true);
+                    if ($oldManual && ! $qualified && ! $generic && $item['type'] === 'custom') {
+                        $attested ??= false;
+                    }
+                    $isConfirmed = $applies === true && $selected && $canConfirm && $attested !== null
+                        && (! ($generic || ($qualified && $every)) || $attested);
+                    if ($isConfirmed) {
+                        $distinct = $identity ?? ($generic && $evidence !== 'any_valid_id' ? $evidence : null) ?? $confirmationKey;
+                        $confirmed[$distinct] = ($confirmed[$distinct] ?? false) || $attested;
+                        if ($acquired && ! $alreadyOwned) {
+                            $confirmedAcquisitions[$identity] = $catalog[$identity];
+                        }
+                    }
+                    $items[] = [
+                        ...$item, 'item_id' => $item['id'], 'already_owned' => $alreadyOwned,
+                        'inventory_candidates' => $candidates, 'planned_identity' => $plannedIdentity,
+                        'can_confirm' => $applies === true && $canConfirm,
+                        'confirmed' => $isConfirmed, 'requires_validity_confirmation' => $generic,
+                        'meets_qualification' => $isConfirmed && $attested,
+                    ];
+                    if ($identity !== null) {
+                        $eligible[$identity] = $item;
+                    }
+                    if ($generic && $way['required_count'] === 1) {
+                        foreach ($catalog as $candidate => $record) {
+                            if ($record['_identity_option'] ?? false) {
+                                $eligible[$candidate] ??= $item;
+                            }
+                        }
+                    }
+                }
+
+                $planned = [];
+                $needed = max(0, $way['required_count'] - count($confirmed));
+                if ($applies === true && $selected) {
+                    foreach ($saved['items'] ?? [] as $identity) {
+                        if (count($planned) >= $needed) {
+                            break;
+                        }
+                        if (isset($eligible[$identity], $catalog[$identity]) && ! isset($confirmed[$identity]) && $identity !== $owner) {
+                            $planned[$identity] = $catalog[$identity];
+                        }
+                    }
+                }
+                $missing = max(0, $needed - count($planned));
+                $qualificationMet = ! $qualified || ($every ? ! $planned : in_array(true, $confirmed, true));
+                $complete = $complete || ($applies === true && self::usable($way) && ! $needed && $qualificationMet);
+                if ($planned || $confirmedAcquisitions) {
+                    $entry['planned_dependencies'] = array_keys($planned + $confirmedAcquisitions);
+                    $entry['confirmed_acquisitions'] = array_keys($confirmedAcquisitions);
+                    foreach ($planned + $confirmedAcquisitions as $identity => $record) {
+                        if (! isset($owned[$identity])) {
+                            $rows[] = $this->linked($identity, $record['name']);
+                        }
+                    }
+                    $requiresValidity = collect(array_keys($planned))->contains(fn ($identity) => $eligible[$identity]['type'] === GovernmentIdRequirementItem::ANY_VALID_ID);
+                    $awaitingAcquisition = ! $missing && $qualificationMet && ! $requiresValidity
+                        && ! array_intersect_key($planned, $owned);
+                }
+                $entry['accepted_ways'][] = [
+                    'way_id' => $way['id'], 'required_count' => $way['required_count'],
+                    'qualification_label' => $way['qualification_label'] ?? null,
+                    'qualification_scope' => $way['qualification_scope'],
+                    'items' => $items,
+                ];
+                $remaining = $remaining === null ? $missing : min($remaining, $missing);
+                if ($applies !== true || ! $missing) {
                     continue;
                 }
-                $wayPlanned = $savedWay && $way['id'] === $savedWay['id'] ? $planned : [];
-                $count = count(array_unique([...$way['owned'], ...array_keys($wayPlanned)]));
-                $missing = max(0, $way['required_count'] - $count);
-                $remaining = $remaining === null ? $missing : min($remaining, $missing);
-                foreach ($way['items_by_key'] as $itemKey => $item) {
-                    if (self::itemKey($item) === null) {
-                        if ($savedWay && $way['id'] === $savedWay['id'] && ! isset($planned[$itemKey])
-                            && preg_match('/government[- ]issued.*id/i', $item['name'] ?? '')
-                            && preg_match('/photo/i', $item['name'] ?? '')
-                            && preg_match('/signature|thumbmark/i', $item['name'] ?? '')) {
-                            $suggestions[] = ['type' => 'manual', 'id' => $item['id'], 'name' => $item['name'],
-                                'way_id' => $way['id'], 'remaining_count' => $missing];
-                        }
+                foreach ($eligible as $identity => $item) {
+                    if ($identity === $owner || isset($owned[$identity]) || isset($planned[$identity])
+                        || ! isset($catalog[$identity]) || ! self::suggestible($catalog[$identity])) {
                         continue;
                     }
-                    $hasLinked = true;
-                    if (! $missing || isset($owned[$itemKey]) || isset($wayPlanned[$itemKey])) {
-                        continue;
-                    }
-                    if (! isset($catalog[$itemKey]) || ! self::suggestible($catalog[$itemKey]) || $itemKey === $owner) {
-                        continue;
-                    }
-                    $record = $catalog[$itemKey];
-                    $suggestions[] = ['type' => $record['type'], 'id' => $record['id'], 'name' => $record['name'], 'way_id' => $way['id'], 'remaining_count' => $missing];
+                    $record = $catalog[$identity];
+                    $entry['suggestions'][] = [
+                        'type' => $record['type'], 'id' => $record['id'], 'name' => $record['name'],
+                        'way_id' => $way['id'], 'remaining_count' => $missing,
+                    ];
                 }
             }
-            foreach (array_keys($planned) as $itemKey) {
-                $rows[] = str_starts_with($itemKey, 'manual:')
-                    ? ['type' => 'custom', 'id' => null, 'name' => $savedWay['items_by_key'][$itemKey]['name'], 'status' => 'satisfied', 'condition' => null]
-                    : $this->linked($itemKey, $catalog[$itemKey]['name'], $owned, $catalog);
-            }
-            if ($remaining === 0) {
-                continue;
-            }
-            if (! $hasLinked) {
-                $usable = collect($ways)->contains(fn ($way) => self::usable($way));
-                $rows[] = $this->manual($label, 'Prepare this requirement manually. Extra qualifications and custom items cannot be verified from Inventory.', $usable ? 'task' : 'review');
+
+            $rows[] = ['type' => 'requirement', 'id' => $group['id'], 'name' => $label,
+                'status' => $complete ? 'satisfied' : 'missing', 'condition' => $entry['condition_label']];
+            $entry['remaining_count'] = $awaitingAcquisition ? 0 : ($remaining ?? 1);
+            if ($complete) {
+                $entry['suggestions'] = [];
+                $satisfied[] = [...$entry, 'preparation_status' => 'satisfied'];
 
                 continue;
             }
-            $rows[] = ['type' => 'requirement', 'id' => $group['id'], 'name' => $label, 'status' => 'missing', 'condition' => null];
-            $pending[] = [
-                'key' => $key, 'kind' => 'requirement', 'owner_key' => $owner, 'set_id' => $set['id'], 'group_id' => $group['id'],
-                'name' => $label, 'remaining_count' => $remaining,
-                'message' => $savedWay && collect($suggestions)->contains(fn ($option) => $option['type'] === 'manual')
-                    ? 'This combination also needs an ID with the listed details. Check your actual ID and confirm it before continuing.'
-                    : trim(($remaining === 1 ? 'You still need at least one accepted option.' : 'You still need at least '.$remaining.' accepted options.')
-                        .' '.(collect($ways)->first(fn ($way) => $way['confirmable'])['qualification_label'] ?? '')),
-                'suggestions' => $suggestions,
-            ];
+
+            $entry['preparation_status'] = $awaitingAcquisition ? 'planned' : 'pending';
+            $entry['message'] = match (true) {
+                $entry['condition_needs_review'] => 'Confirm whether this requirement applies to you.',
+                $awaitingAcquisition => 'Complete the planned acquisition to prepare this requirement.',
+                default => 'Review the accepted items and confirm what you will use.',
+            };
+            $pending[] = $entry;
         }
 
-        return compact('rows', 'pending');
+        return compact('rows', 'pending', 'satisfied');
     }
 
     private function audience(array $set, ?int $age): ?bool
@@ -305,36 +260,9 @@ class JourneyRequirements
         return ($set['min_age'] === null || $age >= $set['min_age']) && ($set['max_age'] === null || $age <= $set['max_age']);
     }
 
-    private function linked(string $key, string $name, array $owned, array $catalog): array
+    private function linked(string $key, string $name): array
     {
         [$type, $id] = explode(':', $key);
-        $row = ['type' => $type, 'id' => (int) $id, 'name' => $name, 'status' => isset($owned[$key]) ? 'satisfied' : 'missing', 'condition' => null];
-        if (($catalog[$key]['guidance_mode'] ?? null) === 'informational_only') {
-            $row['resolution'] = 'reference_only';
-            $row['message'] = 'Obtain this through the issuing institution; review its information.';
-        } elseif ($row['status'] === 'missing' && ($catalog[$key]['include_in_smart_sequencing'] ?? true) === false) {
-            // Excluded from sequencing, so it is something to prepare rather than an acquisition step.
-            return $this->manual($name, null, 'task');
-        }
-
-        return $row;
-    }
-
-    private function manual(string $name, ?string $condition, string $kind = 'review'): array
-    {
-        return ['type' => 'custom', 'id' => null, 'name' => $name, 'status' => 'manual', 'condition' => $condition, 'manual_kind' => $kind];
-    }
-
-    private function confirmation(string $key, string $owner, int $setId, int $groupId, string $label, array $way): array
-    {
-        $names = array_map(fn ($identity) => $way['items_by_key'][$identity]['name'], $way['owned']);
-
-        return [
-            'key' => $key, 'kind' => 'requirement', 'owner_key' => $owner, 'set_id' => $setId, 'group_id' => $groupId,
-            'name' => $label, 'remaining_count' => 1,
-            'message' => 'You listed '.implode(', ', $names).' in your Inventory. Confirm it meets this requirement and is still valid and accepted for this application.',
-            'suggestions' => [],
-            'confirmation' => ['qualification' => $way['qualification_label'] ?? null, 'owned_names' => array_values($names)],
-        ];
+        return ['type' => $type, 'id' => (int) $id, 'name' => $name, 'status' => 'missing', 'condition' => null];
     }
 }
