@@ -84,7 +84,7 @@ it('classifies tasks and conditional items without adding acquisition steps', fu
     $resident = User::factory()->create();
     $target = GovernmentId::create(['name' => 'Target']);
     $set = modeSet($target);
-    $booking = Document::create(['name' => 'Booking slip', 'include_in_smart_sequencing' => false]);
+    $booking = Document::create(['name' => 'Booking slip', 'guidance_mode' => 'informational_only']);
     modeGroup($set, [$booking], [], ['title' => 'Booking']);
     modeGroup($set, ['Appear in person'], [], ['title' => 'Appearance']);
     modeGroup($set, [Document::create(['name' => 'Extra paper'])], [], ['title' => 'Extra', 'condition_type' => 'custom', 'condition_custom' => 'If it applies']);

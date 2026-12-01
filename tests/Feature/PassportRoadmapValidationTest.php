@@ -12,7 +12,7 @@ function passportCatalog(): GovernmentId
     test()->artisan('idireksyon:import-passport', ['--apply' => true])->assertSuccessful();
     // The CMS setting staff would apply to these procedural records.
     Document::whereIn('name', ['DFA Appointment Confirmation', 'Passport Application Form', 'Passport Payment Receipt', 'Passport Data Page Photocopy'])
-        ->update(['include_in_smart_sequencing' => false]);
+        ->update(['guidance_mode' => 'informational_only']);
     GovernmentId::where('name', 'PhilSys National ID')->update(['application_process' => 'Documented steps']);
     Document::where('name', 'PSA Birth Certificate')->update(['application_process' => 'Documented steps']);
 

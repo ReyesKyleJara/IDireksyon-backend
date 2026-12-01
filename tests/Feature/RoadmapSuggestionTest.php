@@ -279,7 +279,7 @@ it('reranks after Inventory changes without altering CMS data or fabricating own
         ->and(suggestionSnapshot())->toBe($before);
 });
 
-it('does not treat an unavailable or sequencing-excluded linked ID as a manual escape from a cyclic alternative', function (array $attributes) {
+it('does not treat an unavailable or informational linked ID as a manual escape from a cyclic alternative', function (array $attributes) {
     $resident = User::factory()->create();
     $target = GovernmentId::create(['name' => 'Dependent target']);
     $candidate = GovernmentId::create(['name' => 'Incomplete circular candidate']);
@@ -295,7 +295,7 @@ it('does not treat an unavailable or sequencing-excluded linked ID as a manual e
     expect(array_column($options, 'name'))->toBe(['Independent accepted document']);
 })->with([
     'unavailable ID' => [['application_availability' => 'temporarily_unavailable']],
-    'excluded ID' => [['include_in_smart_sequencing' => false]],
+    'informational ID' => [['guidance_mode' => 'informational_only']],
 ]);
 
 it('excludes an accepted candidate when every encoded application path loops back to the owner target', function () {

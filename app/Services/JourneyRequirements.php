@@ -45,10 +45,10 @@ class JourneyRequirements
             ], true);
     }
 
+    /** Guided accepted evidence may be explicitly acquired even when excluded from automatic sequencing. */
     public static function suggestible(array $record): bool
     {
         return $record['guidance_mode'] === 'guided'
-            && $record['include_in_smart_sequencing']
             && $record['application_availability'] === 'available';
     }
 

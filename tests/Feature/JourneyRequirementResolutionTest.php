@@ -52,6 +52,27 @@ function journeyApplications(array $plan): array
     return collect($plan['steps'])->whereIn('type', ['document', 'government_id'])->pluck('name')->all();
 }
 
+it('offers excluded guided accepted evidence only for explicit acquisition and keeps informational evidence usable from Inventory', function () {
+    $resident = User::factory()->create();
+    $target = GovernmentId::create(['name' => 'Target']);
+    $guided = GovernmentId::create(['name' => 'Guided credential', 'include_in_smart_sequencing' => false]);
+    $reference = GovernmentId::create(['name' => 'Reference credential', 'guidance_mode' => 'informational_only']);
+    $unavailable = GovernmentId::create(['name' => 'Unavailable credential', 'application_availability' => 'temporarily_unavailable']);
+    journeyGroup(journeySet($target), [['items' => [$guided, $reference, $unavailable]]]);
+    $planner = app(RoadmapPlanner::class);
+    $pending = journeyPending($planner->build($resident, [$target->id]))[0];
+    expect(array_column($pending['suggestions'], 'name'))->toBe(['Guided credential'])
+        ->and($pending['accepted_ways'][0]['items'])->toHaveCount(3);
+    $plan = $planner->build($resident, [$target->id], [], journeyChoose($pending, $pending['suggestions'][0]));
+    expect(journeyApplications($plan))->toBe(['Guided credential', 'Target'])
+        ->and($resident->ownedGovernmentIds()->count())->toBe(0);
+    $resident->ownedGovernmentIds()->attach($reference);
+    $pending = journeyPending($planner->build($resident, [$target->id]))[0];
+    $plan = $planner->build($resident, [$target->id], [], journeyItem($pending, 'Reference credential'));
+    expect(journeyPending($plan))->toBe([])
+        ->and(journeyApplications($plan))->toBe(['Target']);
+});
+
 it('preserves all accepted items and combinations alongside guided suggestions', function () {
     $resident = User::factory()->create();
     $target = GovernmentId::create(['name' => 'Target']);
