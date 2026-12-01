@@ -27,7 +27,38 @@ class ResidentJourneyController extends Controller
         $user = $this->resident($request);
 
         return response()->json(['data' => ResidentJourney::where('user_id', $user->id)
-            ->orderBy('id')->get()->map(fn ($journey) => $journey->present())]);
+            ->orderBy('id')->get()->map(fn ($journey) => $this->presentWithReviews($journey))]);
+    }
+
+    private function presentWithReviews(ResidentJourney $journey): array
+    {
+        return [...$journey->present(), 'inventory_review_pending' => DB::table('journey_inventory_reviews')
+            ->where('resident_journey_id', $journey->id)->pluck('step_identity')->all()];
+    }
+
+    public function reviewInventory(Request $request, int $journey): JsonResponse
+    {
+        $user = $this->resident($request);
+        $data = $request->validate(['step_identity' => ['required', 'string', 'max:255'], 'acquired' => ['required', 'boolean']]);
+        return CatalogResidentReferences::transaction(function () use ($user, $journey, $data) {
+            User::whereKey($user->id)->lockForUpdate()->firstOrFail();
+            $saved = ResidentJourney::where('user_id', $user->id)->lockForUpdate()->findOrFail($journey);
+            $pending = DB::table('journey_inventory_reviews')->where('resident_journey_id', $saved->id)->where('step_identity', $data['step_identity']);
+            if (! (clone $pending)->exists()) throw ValidationException::withMessages(['step_identity' => 'This confirmation is no longer pending.']);
+            $step = collect($saved->roadmapSteps())->first(fn ($row) => ResidentJourney::identity($row) === $data['step_identity']);
+            if (! $step || ! in_array($step['type'], ['government_id', 'document'], true)) throw ValidationException::withMessages(['step_identity' => 'This item is no longer available.']);
+            $updated = false;
+            if ($data['acquired']) {
+                $model = $step['type'] === 'government_id' ? \App\Models\GovernmentId::class : \App\Models\Document::class;
+                if (! $model::whereKey($step['id'])->exists()) throw ValidationException::withMessages(['step_identity' => 'This item is no longer available.']);
+                $relation = $step['type'] === 'government_id' ? $user->ownedGovernmentIds() : $user->ownedDocuments();
+                $updated = count($relation->syncWithoutDetaching([$step['id']])['attached']) > 0;
+            } else {
+                DB::table('resident_journey_completions')->where('resident_journey_id', $saved->id)->where('step_identity', $data['step_identity'])->delete();
+            }
+            $pending->delete();
+            return response()->json(['data' => $this->presentWithReviews($saved), 'inventory_updated' => $updated]);
+        });
     }
 
     public function store(Request $request, RoadmapPlanner $planner): JsonResponse
@@ -70,7 +101,7 @@ class ResidentJourneyController extends Controller
             return ResidentJourney::create(['user_id' => $user->id, 'journey_key' => $key, 'plan' => $plan]);
         });
 
-        return response()->json(['data' => $journey->present()], $journey->wasRecentlyCreated ? 201 : 200);
+        return response()->json(['data' => $this->presentWithReviews($journey)], $journey->wasRecentlyCreated ? 201 : 200);
     }
 
     public function resolve(Request $request, int $journey, RoadmapPlanner $planner): JsonResponse
@@ -113,7 +144,7 @@ class ResidentJourneyController extends Controller
             }
             $saved->update(['plan' => $plan]);
             // Completion rows are retained by identity. New acquisitions start incomplete.
-            return response()->json(['data' => $saved->present()]);
+            return response()->json(['data' => $this->presentWithReviews($saved)]);
         });
     }
 
@@ -145,7 +176,7 @@ class ResidentJourneyController extends Controller
                 $undo = $identity === $parent && ($step['journey_version'] ?? 0) < 2
                     ? [$parent, ...$guides] : [$parent, $identity];
                 (clone $query)->whereIn('step_identity', $undo)->delete();
-                return response()->json(['data' => $saved->present()]);
+                return response()->json(['data' => $this->presentWithReviews($saved)]);
             }
             $completed = (clone $query)->pluck('step_identity')->all();
             $waiting = ResidentJourney::waitingOn($step, $steps, $completed);
@@ -182,7 +213,7 @@ class ResidentJourneyController extends Controller
                 }
             }
 
-            return response()->json(['data' => $saved->present(), 'inventory_updated' => $inventoryUpdated]);
+            return response()->json(['data' => $this->presentWithReviews($saved), 'inventory_updated' => $inventoryUpdated]);
         });
     }
 
@@ -200,7 +231,7 @@ class ResidentJourneyController extends Controller
             }
             $saved->forceFill(['plan' => $plan, 'updated_at' => now()])->save();
 
-            return response()->json(['data' => $saved->present()]);
+            return response()->json(['data' => $this->presentWithReviews($saved)]);
         });
     }
 

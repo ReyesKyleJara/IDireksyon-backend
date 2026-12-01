@@ -15,6 +15,11 @@ class ResidentJourney extends Model
         return ['plan' => 'array'];
     }
 
+    public function user(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
     public static function identity(array $step): string
     {
         return $step['type'] === 'unresolved_requirement'
