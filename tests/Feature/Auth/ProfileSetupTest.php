@@ -5,6 +5,24 @@ use App\Models\Document;
 use App\Models\GovernmentId;
 use App\Models\User;
 
+test('inventory includes public catalog image URLs for IDs and documents', function () {
+    $resident = User::factory()->create();
+    $id = GovernmentId::create(['name' => 'Image ID']);
+    $document = Document::create(['name' => 'Image document']);
+    $id->forceFill(['image_path' => 'catalog-images/id-example.png'])->save();
+    $document->forceFill(['image_path' => 'catalog-images/doc-example.png'])->save();
+    $resident->ownedGovernmentIds()->attach($id);
+    $resident->ownedDocuments()->attach($document);
+
+    $response = $this->actingAs($resident)->getJson('/api/auth/inventory')->assertOk();
+    $ids = collect($response->json('data.government_ids'))->keyBy('id');
+    $documents = collect($response->json('data.documents'))->keyBy('id');
+    expect($ids[$id->id]['image_url'])->toBe($id->image_url)
+        ->and($documents[$document->id]['image_url'])->toBe($document->image_url)
+        ->and($ids[$id->id])->not->toHaveKey('image_path')
+        ->and($documents[$document->id])->not->toHaveKey('image_path');
+});
+
 test('resident setup persists only the authenticated users inventory', function () {
     $user = User::factory()->create();
     $other = User::factory()->create();
