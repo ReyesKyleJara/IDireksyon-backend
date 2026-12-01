@@ -84,8 +84,8 @@ test('major step completion is ordered idempotent and survives another login and
     $this->withToken($user->createToken('another-device')->plainTextToken)
         ->getJson('/api/auth/journeys')->assertOk()->assertJsonPath('data.0.completed_steps', 3);
     $this->assertDatabaseCount('resident_journey_completions', 3);
-    $this->assertDatabaseCount('resident_government_ids', 0);
-    $this->assertDatabaseCount('resident_documents', 0);
+    $this->assertDatabaseCount('resident_government_ids', 2);
+    $this->assertDatabaseCount('resident_documents', 1);
     $this->assertDatabaseCount('resident_id_preparations', 0);
     $this->assertDatabaseCount('resident_document_preparations', 0);
 });
@@ -210,7 +210,7 @@ test('an owned target adds no progress step and cannot be completed', function (
     $this->putJson($path, ['step_identity' => 'government_id:'.$owned->id])->assertUnprocessable();
     $this->putJson($path, ['step_identity' => 'government_id:'.$other->id])
         ->assertOk()->assertJsonPath('data.progress_percentage', 100);
-    $this->assertDatabaseCount('resident_government_ids', 1);
+    $this->assertDatabaseCount('resident_government_ids', 2);
 });
 
 test('a roadmap of only owned targets is not saved', function () {
@@ -259,8 +259,8 @@ test('zero-option requirements require accepted evidence without blocking unrela
     $this->getJson('/api/auth/journeys')->assertOk()->assertJsonPath('data.0.progress_percentage', 67)
         ->assertJsonPath('data.0.completed_at', null);
     $this->assertDatabaseCount('resident_journey_completions', 2);
-    $this->assertDatabaseCount('resident_government_ids', 0);
-    $this->assertDatabaseCount('resident_documents', 0);
+    $this->assertDatabaseCount('resident_government_ids', 1);
+    $this->assertDatabaseCount('resident_documents', 1);
 });
 
 test('saves unfinished guided preparation without adding an acquisition', function () {

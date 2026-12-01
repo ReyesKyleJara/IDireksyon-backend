@@ -128,6 +128,7 @@ class ResidentJourneyController extends Controller
         ]);
 
         return CatalogResidentReferences::transaction(function () use ($user, $journey, $data) {
+            User::whereKey($user->id)->lockForUpdate()->firstOrFail();
             $saved = ResidentJourney::where('user_id', $user->id)->lockForUpdate()->findOrFail($journey);
             $steps = $saved->roadmapSteps();
             $identity = $data['step_identity'];
@@ -169,7 +170,19 @@ class ResidentJourneyController extends Controller
                 }
             }
 
-            return response()->json(['data' => $saved->present()]);
+            // Completion of an acquisition milestone records the item in Inventory.
+            // Guide steps alone and informational/manual preparation never do so.
+            $inventoryUpdated = false;
+            if (in_array($parent, $add, true) && ! in_array($parent, $completed, true) && in_array($step['type'] ?? null, ['government_id', 'document'], true)) {
+                $id = $step['id'] ?? null;
+                $model = $step['type'] === 'government_id' ? \App\Models\GovernmentId::class : \App\Models\Document::class;
+                if (is_int($id) && $model::whereKey($id)->exists()) {
+                    $relation = $step['type'] === 'government_id' ? $user->ownedGovernmentIds() : $user->ownedDocuments();
+                    $inventoryUpdated = count($relation->syncWithoutDetaching([$id])['attached']) > 0;
+                }
+            }
+
+            return response()->json(['data' => $saved->present(), 'inventory_updated' => $inventoryUpdated]);
         });
     }
 

@@ -27,11 +27,17 @@ it('saves scoped guide progress and reopens a milestone when a guide step is und
     $this->putJson($url, ['step_identity' => $parent.':guide:999999'])->assertUnprocessable();
     $this->putJson($url, ['step_identity' => $two])->assertOk()
         ->assertJsonPath('data.progress_percentage', 67)->assertJsonPath('data.completed_at', null);
-    $this->putJson($url, ['step_identity' => $parent])->assertOk()->assertJsonPath('data.progress_percentage', 100);
-    $this->putJson($url, ['step_identity' => $one, 'completed' => false])->assertOk()->assertJsonPath('data.progress_percentage', 33);
-    $this->getJson('/api/auth/journeys')->assertOk()->assertJsonPath('data.0.completed_step_identities', [$two]);
     $this->assertDatabaseCount('resident_government_ids', 0);
     $this->assertDatabaseCount('resident_documents', 0);
+    $this->putJson($url, ['step_identity' => $parent])->assertOk()->assertJsonPath('data.progress_percentage', 100)->assertJsonPath('inventory_updated', true);
+    $inventoryType = $model === GovernmentId::class ? 'government_ids' : 'documents';
+    $inventory = $this->getJson('/api/auth/inventory')->assertOk()->json('data.'.$inventoryType);
+    expect(collect($inventory)->firstWhere('id', $owner->id)['owned'])->toBeTrue();
+    $this->putJson($url, ['step_identity' => $parent])->assertOk()->assertJsonPath('inventory_updated', false);
+    $this->putJson($url, ['step_identity' => $one, 'completed' => false])->assertOk()->assertJsonPath('data.progress_percentage', 33);
+    $this->getJson('/api/auth/journeys')->assertOk()->assertJsonPath('data.0.completed_step_identities', [$two]);
+    $this->assertDatabaseCount('resident_government_ids', $model === GovernmentId::class ? 1 : 0);
+    $this->assertDatabaseCount('resident_documents', $model === Document::class ? 1 : 0);
     $this->actingAs(User::factory()->create())->putJson($url, ['step_identity' => $two])->assertNotFound();
 })->with([[GovernmentId::class, 'target_government_id_ids'], [Document::class, 'target_document_ids']]);
 
