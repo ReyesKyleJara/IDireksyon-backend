@@ -1,4 +1,5 @@
-Your IDireksyon email verification code is: {{ $code }}
+Your verification code is: {{ $code }}
 
-Enter this code in the app to create your account. It expires in 10 minutes.
-Do not share this code. If you did not request it, you can ignore this email.
+Enter this code in IDireksyon to verify your email address and finish creating your account. The code expires in 10 minutes.
+
+If you didn't request this code, you can ignore this email. Please don't share it with anyone.

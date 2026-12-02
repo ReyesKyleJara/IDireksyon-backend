@@ -10,7 +10,7 @@ class SignupVerificationCode extends Mailable
 
     public function build(): static
     {
-        return $this->subject('Verify your IDireksyon email')
+        return $this->subject('Verify your IDireksyon email address')
             ->text('mail.signup-verification-code');
     }
 }
