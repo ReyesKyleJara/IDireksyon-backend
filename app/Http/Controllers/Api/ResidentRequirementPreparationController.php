@@ -7,7 +7,9 @@ use App\Models\Document;
 use App\Models\DocumentRequirementItem;
 use App\Models\GovernmentId;
 use App\Models\GovernmentIdRequirementItem;
+use App\Models\User;
 use App\Services\CatalogResidentReferences;
+use App\Services\RequirementPreparation;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -51,16 +53,19 @@ class ResidentRequirementPreparationController extends Controller
     {
         return CatalogResidentReferences::transaction(function () use ($request, $recordType, $recordId) {
             [$items, $table] = $this->scope($request, $recordType, $recordId);
+            User::whereKey($request->user()->id)->lockForUpdate()->firstOrFail();
             $data = $request->validate([
                 'item_id' => ['required', 'integer', 'min:1'],
                 'prepared' => ['required', 'boolean'],
+                'add_to_inventory' => ['sometimes', 'boolean'],
                 'user_id' => ['prohibited'],
             ]);
-            if (! $items->whereKey($data['item_id'])->exists()) {
+            $item = $items->whereKey($data['item_id'])->first();
+            if (! $item) {
                 throw ValidationException::withMessages(['item_id' => 'This requirement does not belong to this application.']);
             }
 
-            // Update a single item; never sync or change Inventory ownership.
+            // Ownership requires a separate, explicit resident choice.
             DB::table($table)->upsert([[
                 'user_id' => $request->user()->id,
                 'requirement_item_id' => $data['item_id'],
@@ -69,7 +74,15 @@ class ResidentRequirementPreparationController extends Controller
                 'updated_at' => now(),
             ]], ['user_id', 'requirement_item_id'], ['prepared', 'updated_at']);
 
-            return $this->show($request, $recordType, $recordId);
+            $preparation = app(RequirementPreparation::class);
+            $inventoryUpdated = $data['prepared'] && ($data['add_to_inventory'] ?? false)
+                && $preparation->addToInventory($request->user(), $item);
+            $preparation->refreshJourneys($request->user(), $inventoryUpdated ? null : $recordType.':'.$recordId);
+
+            return response()->json(['data' => [
+                ...$this->show($request, $recordType, $recordId)->getData(true)['data'],
+                'inventory_updated' => $inventoryUpdated,
+            ]]);
         });
     }
 }

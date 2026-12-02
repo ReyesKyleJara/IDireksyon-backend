@@ -52,6 +52,151 @@ function journeyApplications(array $plan): array
     return collect($plan['steps'])->whereIn('type', ['document', 'government_id'])->pluck('name')->all();
 }
 
+it('uses checked requirements when creating either kind of journey without completing its application', function ($model, $type, $table) {
+    $resident = User::factory()->create();
+    $target = $model::create(['name' => 'Target']);
+    $evidence = GovernmentId::create(['name' => 'Evidence']);
+    $group = journeyGroup(journeySet($target), [['count' => 2, 'items' => [$evidence, 'Signed form']]]);
+    $this->actingAs($resident);
+    foreach ($group->items as $item) {
+        $this->putJson("/api/auth/requirement-preparation/$type/$target->id", ['item_id' => $item->id, 'prepared' => true])->assertOk();
+    }
+    $payload = [$type === 'document' ? 'target_document_ids' : 'target_government_id_ids' => [$target->id]];
+    $preview = $this->postJson('/api/auth/roadmap-plan', $payload)->assertOk()->json('data');
+    expect(journeyPending($preview))->toBe([]);
+    $saved = $this->postJson('/api/auth/journeys', $payload)->assertCreated()->json('data');
+    expect($saved['completed_step_identities'])->toBe([])
+        ->and($saved['progress_percentage'])->toBeLessThan(100)
+        ->and($saved['plan']['steps'][0]['preparation_readiness']['percentage'])->toBe(100)
+        ->and($resident->ownedGovernmentIds()->count())->toBe(0)
+        ->and($resident->ownedDocuments()->count())->toBe(0);
+    $item = $group->items->first();
+    $this->putJson("/api/auth/requirement-preparation/$type/$target->id", ['item_id' => $item->id, 'prepared' => false])->assertOk();
+    $updated = $this->getJson('/api/auth/journeys')->assertOk()->json('data.0');
+    expect(journeyPending($updated['plan']))->toHaveCount(1)
+        ->and($updated['plan']['steps'][array_key_last($updated['plan']['steps'])]['preparation_readiness']['percentage'])->toBe(50)
+        ->and(DB::table($table)->where('requirement_item_id', $item->id)->value('prepared'))->toBe(0);
+})->with([[GovernmentId::class, 'government_id', 'resident_id_preparations'], [Document::class, 'document', 'resident_document_preparations']]);
+
+it('shares journey preparation with the checklist and other journeys for the same application only', function () {
+    $resident = User::factory()->create();
+    $target = GovernmentId::create(['name' => 'Target']);
+    $extra = GovernmentId::create(['name' => 'Extra target']);
+    journeyGroup(journeySet($target), [['items' => ['Signed form']]]);
+    journeyGroup(journeySet($extra), [['items' => ['Signed form']]]);
+    $this->actingAs($resident);
+    $first = $this->postJson('/api/auth/journeys', ['target_government_id_ids' => [$target->id]])->assertCreated()->json('data');
+    $second = $this->postJson('/api/auth/journeys', ['target_government_id_ids' => [$target->id, $extra->id]])->assertCreated()->json('data');
+    $step = journeyPending($first['plan'])[0];
+    $choice = journeyItem($step, 'Signed form');
+    $url = '/api/auth/journeys/'.$first['id'].'/resolution';
+    $this->putJson($url, ['resolution' => $choice])->assertOk();
+    $checklist = "/api/auth/requirement-preparation/government_id/$target->id";
+    $this->getJson($checklist)->assertOk()->assertJsonPath('data.items.0.prepared', true);
+    $rows = $this->getJson('/api/auth/journeys')->assertOk()->json('data');
+    expect(journeyPending($rows[0]['plan']))->toBe([])
+        ->and(journeyPending($rows[1]['plan']))->toHaveCount(1);
+    $this->putJson($url, ['resolution' => [...$choice, 'unconfirm' => true]])->assertOk();
+    $this->getJson($checklist)->assertOk()->assertJsonPath('data.items.0.prepared', false);
+    $rows = $this->getJson('/api/auth/journeys')->assertOk()->json('data');
+    expect(journeyPending($rows[0]['plan']))->toHaveCount(1)
+        ->and(journeyPending($rows[1]['plan']))->toHaveCount(2)
+        ->and($rows[0]['completed_step_identities'])->toBe([]);
+});
+
+it('allows undoing preparation imported from the checklist in a saved journey', function () {
+    $resident = User::factory()->create();
+    $target = GovernmentId::create(['name' => 'Target']);
+    $group = journeyGroup(journeySet($target), [['items' => ['Signed form']]]);
+    $this->actingAs($resident)->putJson("/api/auth/requirement-preparation/government_id/$target->id", [
+        'item_id' => $group->items->first()->id, 'prepared' => true,
+    ])->assertOk();
+    $saved = $this->postJson('/api/auth/journeys', ['target_government_id_ids' => [$target->id]])->assertCreated()->json('data');
+    $prepared = $saved['plan']['steps'][0]['confirmed_preparation'][0];
+    $choice = ['key' => $prepared['key'], 'item_id' => $group->items->first()->id, 'unconfirm' => true];
+    $updated = $this->putJson('/api/auth/journeys/'.$saved['id'].'/resolution', ['resolution' => $choice])->assertOk()->json('data');
+    expect(journeyPending($updated['plan']))->toHaveCount(1);
+});
+
+it('keeps preparation scoped by resident, application and record type even when item IDs overlap', function () {
+    $resident = User::factory()->create();
+    $other = User::factory()->create();
+    $id = GovernmentId::create(['name' => 'ID target']);
+    $document = Document::create(['name' => 'Document target']);
+    $idGroup = journeyGroup(journeySet($id), [['items' => ['Signed form']]]);
+    journeyGroup(journeySet($document), [['items' => ['Signed form']]]);
+    $this->actingAs($resident)->putJson("/api/auth/requirement-preparation/government_id/$id->id", [
+        'item_id' => $idGroup->items->first()->id, 'prepared' => true,
+    ])->assertOk();
+    $planner = app(RoadmapPlanner::class);
+    expect(journeyPending($planner->build($resident, [$id->id])))->toBe([])
+        ->and(journeyPending($planner->build($resident, [], [$document->id])))->toHaveCount(1)
+        ->and(journeyPending($planner->build($other, [$id->id])))->toHaveCount(1);
+});
+
+it('syncs preparation from the suggested plan to an existing journey for those targets', function () {
+    $resident = User::factory()->create();
+    $target = GovernmentId::create(['name' => 'Target']);
+    journeyGroup(journeySet($target), [['items' => ['Signed form']]]);
+    $payload = ['target_government_id_ids' => [$target->id]];
+    $saved = $this->actingAs($resident)->postJson('/api/auth/journeys', $payload)->assertCreated()->json('data');
+    $choice = journeyItem(journeyPending($saved['plan'])[0], 'Signed form');
+    $this->postJson('/api/auth/roadmap-plan', [...$payload, 'resolution' => $choice])->assertOk();
+    $updated = $this->getJson('/api/auth/journeys')->assertOk()->json('data.0');
+    expect(journeyPending($updated['plan']))->toBe([])
+        ->and($updated['completed_step_identities'])->toBe([]);
+});
+
+it('does not combine checked items from different alternatives to satisfy a Choose N requirement', function () {
+    $resident = User::factory()->create();
+    $target = GovernmentId::create(['name' => 'Target']);
+    $group = journeyGroup(journeySet($target), [
+        ['count' => 2, 'items' => ['Form A', 'Proof A']],
+        ['count' => 2, 'items' => ['Form B', 'Proof B']],
+    ]);
+    $this->actingAs($resident);
+    foreach ($group->ways as $way) {
+        $this->putJson("/api/auth/requirement-preparation/government_id/$target->id", [
+            'item_id' => $way->items->first()->id, 'prepared' => true,
+        ])->assertOk();
+    }
+    $pending = journeyPending(app(RoadmapPlanner::class)->build($resident, [$target->id]))[0];
+    expect($pending['decision_reason'])->toBe('alternative')
+        ->and($pending['preparation_status'])->toBe('pending');
+});
+
+it('keeps qualification and applicability review when an item is checked in Requirements', function () {
+    $resident = User::factory()->create();
+    $target = GovernmentId::create(['name' => 'Target']);
+    $group = journeyGroup(journeySet($target), [['items' => ['School ID'], 'qualification' => 'photo_signature']]);
+    $this->actingAs($resident)->putJson("/api/auth/requirement-preparation/government_id/$target->id", [
+        'item_id' => $group->items->first()->id, 'prepared' => true,
+    ])->assertOk();
+    $pending = journeyPending(app(RoadmapPlanner::class)->build($resident, [$target->id]))[0];
+    expect($pending['prepared_count'])->toBe(0)->and($pending['preparation_items'][0]['can_confirm'])->toBeTrue();
+    $group->update(['condition_type' => 'custom', 'condition_label' => 'If employed']);
+    $pending = journeyPending(app(RoadmapPlanner::class)->build($resident, [$target->id]))[0];
+    expect($pending['condition_needs_review'])->toBeTrue();
+});
+
+it('preserves received milestones and saved guide progress when syncing a checklist', function () {
+    $resident = User::factory()->create();
+    $target = GovernmentId::create(['name' => 'Target']);
+    $group = journeyGroup(journeySet($target), [['items' => ['Signed form']]]);
+    $this->actingAs($resident);
+    $saved = $this->postJson('/api/auth/journeys', ['target_government_id_ids' => [$target->id]])->assertCreated()->json('data');
+    $this->putJson('/api/auth/journeys/'.$saved['id'].'/resolution', ['resolution' => journeyItem(journeyPending($saved['plan'])[0], 'Signed form')])->assertOk();
+    $identity = 'government_id:'.$target->id;
+    $this->putJson('/api/auth/journeys/'.$saved['id'].'/completion', ['step_identity' => $identity])->assertOk();
+    $this->putJson("/api/auth/requirement-preparation/government_id/$target->id", [
+        'item_id' => $group->items->first()->id, 'prepared' => false,
+    ])->assertOk();
+    $updated = $this->getJson('/api/auth/journeys')->assertOk()->json('data.0');
+    expect($updated['completed_step_identities'])->toContain($identity)
+        ->and(journeyApplications($updated['plan']))->toContain('Target')
+        ->and($resident->ownedGovernmentIds()->whereKey($target->id)->exists())->toBeTrue();
+});
+
 it('offers excluded guided accepted evidence only for explicit acquisition and keeps informational evidence usable from Inventory', function () {
     $resident = User::factory()->create();
     $target = GovernmentId::create(['name' => 'Target']);
@@ -181,9 +326,8 @@ it('validates saved preparation and preserves Inventory and CMS content', functi
         ->and($undone['progress_percentage'])->toBe(0)
         ->and($resident->ownedGovernmentIds()->pluck('government_ids.id')->all())->toBe([$reference->id])
         ->and(DB::table('government_id_requirement_items')->get()->toJson())->toBe($snapshot)
-        ->and(DB::table('resident_id_preparations')->count())->toBe(0);
+        ->and(DB::table('resident_id_preparations')->where('user_id', $resident->id)->value('prepared'))->toBe(0);
 });
-
 
 it('counts distinct confirmed items within one OR way and requires its qualification scope', function () {
     $resident = User::factory()->create();

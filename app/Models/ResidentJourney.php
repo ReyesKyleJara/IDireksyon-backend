@@ -108,7 +108,7 @@ class ResidentJourney extends Model
         foreach ($group['accepted_ways'] as &$way) {
             foreach ($way['items'] as &$item) {
                 $planned = $item['planned_identity'] ?? null;
-                if ($planned !== null && ! ($item['already_owned'] ?? false)) {
+                if ($planned !== null && ! ($item['already_owned'] ?? false) && ($item['prepared'] ?? null) !== true) {
                     $acquired = in_array($planned, $completed, true);
                     $item['can_confirm'] = $acquired;
                     $item['confirmed'] = ($item['confirmed'] ?? false) && $acquired;

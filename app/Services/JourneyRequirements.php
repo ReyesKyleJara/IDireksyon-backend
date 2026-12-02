@@ -86,6 +86,12 @@ class JourneyRequirements
         foreach ($set['groups'] as $group) {
             $key = $owner.':set:'.$set['id'].':group:'.$group['id'];
             $saved = $selections['groups'][$key] ?? [];
+            $preparations = $selections['_preparations'][explode(':', $owner)[0]] ?? [];
+            // Infer an alternative only when preparation identifies exactly one.
+            $preparedWays = array_values(array_filter($group['ways'], fn ($way) => collect($way['items'])->contains(fn ($item) => ($preparations[$item['id']] ?? false) === true)));
+            if (! array_key_exists('way_id', $saved) && count($preparedWays) === 1) {
+                $saved['way_id'] = $preparedWays[0]['id'];
+            }
             $label = $group['title'] ?: (collect($group['ways'])->flatMap(fn ($way) => $way['items'])->pluck('name')->unique()->implode(' / ') ?: 'Requirement options');
             $applies = match ($group['condition_type']) {
                 'always' => true,
@@ -129,7 +135,8 @@ class JourneyRequirements
                         ? $identity : null;
                     $acquired = $plannedIdentity !== null && isset($selections['_completed_acquisitions'][$plannedIdentity]);
                     $requestableCopy = $identity !== null && ($catalog[$identity]['requestable_copy'] ?? false);
-                    $canConfirm = $requestableCopy || $alreadyOwned || $acquired || in_array($item['type'], ['custom', GovernmentIdRequirementItem::ANY_VALID_ID], true);
+                    $prepared = $preparations[$item['id']] ?? null;
+                    $canConfirm = $prepared === true || $requestableCopy || $alreadyOwned || $acquired || in_array($item['type'], ['custom', GovernmentIdRequirementItem::ANY_VALID_ID], true);
                     $confirmationKey = 'item:'.$item['id'];
                     $confirmation = $saved['confirmed'][$confirmationKey] ?? null;
                     $evidence = $confirmation['identity'] ?? null;
@@ -145,12 +152,18 @@ class JourneyRequirements
                         ? collect($candidates)->contains(fn ($candidate) => 'government_id:'.$candidate['id'] === $evidence)
                         : $evidence === ($identity ?? $item['type']);
                     $attested = $identityMatches ? ($confirmation['qualified'] ?? null) : null;
+                    if ($prepared === false) {
+                        $attested = null;
+                    }
+                    if ($prepared === true && ! $qualified && ! $generic) {
+                        $attested ??= false;
+                    }
                     $oldManual = $selected && in_array('manual:'.$item['id'], $saved['items'] ?? [], true);
                     if ($oldManual && ! $qualified && ! $generic && $item['type'] === 'custom') {
                         $attested ??= false;
                     }
-                    $isConfirmed = $applies === true && $selected && $canConfirm && $attested !== null
-                        && (! $requestableCopy || ($saved['copy_answers']['item:'.$item['id']] ?? null) === true)
+                    $isConfirmed = $prepared !== false && $applies === true && $selected && $canConfirm && $attested !== null
+                        && (! $requestableCopy || $prepared === true || ($saved['copy_answers']['item:'.$item['id']] ?? null) === true)
                         && (! ($generic || ($qualified && $every)) || $attested);
                     if ($isConfirmed) {
                         $distinct = $identity ?? ($generic && $evidence !== 'any_valid_id' ? $evidence : null) ?? $confirmationKey;
@@ -161,10 +174,11 @@ class JourneyRequirements
                     }
                     $items[] = [
                         ...$item, 'item_id' => $item['id'], 'already_owned' => $alreadyOwned,
+                        'prepared' => $prepared,
                         'inventory_candidates' => $candidates, 'planned_identity' => $plannedIdentity,
                         'can_confirm' => $applies === true && $canConfirm,
                         'requestable_copy' => $requestableCopy, 'required_in_combination' => $allRequired,
-                        'copy_answer' => $selected ? ($saved['copy_answers']['item:'.$item['id']] ?? null) : null,
+                        'copy_answer' => $selected ? ($prepared ?? $saved['copy_answers']['item:'.$item['id']] ?? null) : null,
                         'request_guide' => $requestableCopy ? $catalog[$identity]['request_guide'] : null,
                         'confirmed' => $isConfirmed, 'evidence_identity' => $isConfirmed ? ($evidence ?? $identity ?? 'item:'.$item['id']) : null,
                         'requires_validity_confirmation' => $generic,

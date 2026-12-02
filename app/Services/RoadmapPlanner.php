@@ -54,7 +54,12 @@ class RoadmapPlanner
                 $key = $resolution['key'];
                 $choice = $selections['groups'][$key] ?? [];
                 $legacy = 'manual:'.($resolution['item_id'] ?? '');
-                if (! isset($choice['confirmed'][$confirmation]) && ! in_array($legacy, $choice['items'] ?? [], true)) {
+                $current = $this->compose($resident, $targets, $documentTargets, $selections);
+                $currentItem = collect($current['steps'])->flatMap(fn ($step) => [$step, ...($step['confirmed_preparation'] ?? [])])
+                    ->first(fn ($step) => ($step['resolution_key'] ?? $step['key'] ?? null) === $key);
+                $item = collect($currentItem['accepted_ways'] ?? [])->flatMap(fn ($way) => $way['items'])
+                    ->firstWhere('item_id', $resolution['item_id'] ?? null);
+                if (! ($item['confirmed'] ?? false)) {
                     throw ValidationException::withMessages(['resolution' => 'This item is no longer confirmed. Reload your Roadmap.']);
                 }
                 unset($choice['confirmed'][$confirmation], $choice['copy_answers'][$confirmation]);
@@ -65,6 +70,8 @@ class RoadmapPlanner
                     $selections['groups'][$key] = $choice;
                 }
                 $this->saveSelections($resident, $journeyKey, $selections, $targets, $documentTargets);
+                app(RequirementPreparation::class)->save($resident, explode(':', $key)[0], (int) $resolution['item_id'], false);
+                app(RequirementPreparation::class)->refreshJourneys($resident, implode(':', array_slice(explode(':', $key), 0, 2)));
 
                 return $this->compose($resident, $targets, $documentTargets, $selections);
             }
@@ -109,8 +116,10 @@ class RoadmapPlanner
                     $choice['copy_answers']['item:'.$item['item_id']] = false;
                     unset($choice['confirmed']['item:'.$item['item_id']]);
                     $selections['groups'][$resolution['key']] = $choice;
+                    app(RequirementPreparation::class)->save($resident, explode(':', $resolution['key'])[0], $item['item_id'], false);
                     $plan = $this->compose($resident, $targets, $documentTargets, $selections);
                     $this->saveSelections($resident, $journeyKey, $selections, $targets, $documentTargets);
+                    app(RequirementPreparation::class)->refreshJourneys($resident, $step['owner_key']);
 
                     return $plan;
                 }
@@ -136,6 +145,7 @@ class RoadmapPlanner
                     'identity' => $evidenceId !== null ? 'government_id:'.$evidenceId : (JourneyRequirements::itemKey($item) ?? $item['type']),
                 ];
                 $selections['groups'][$resolution['key']] = $choice;
+                app(RequirementPreparation::class)->save($resident, explode(':', $resolution['key'])[0], $item['item_id'], true);
             } elseif (! $option) {
                 throw ValidationException::withMessages(['resolution' => 'This option is no longer available for this journey. Reload the suggested options.']);
             } elseif ($step['kind'] === 'path') {
@@ -150,6 +160,10 @@ class RoadmapPlanner
             }
             $plan = $this->compose($resident, $targets, $documentTargets, $selections);
             $this->saveSelections($resident, $journeyKey, $selections, $targets, $documentTargets);
+
+            if (isset($resolution['item_id']) || ($resolution['type'] ?? null) === 'manual') {
+                app(RequirementPreparation::class)->refreshJourneys($resident, $step['owner_key']);
+            }
 
             return $plan;
         });
@@ -242,6 +256,7 @@ class RoadmapPlanner
 
     private function compose(User $resident, array $targets, array $documentTargets, array $selections): array
     {
+        $selections['_preparations'] = app(RequirementPreparation::class)->forResident($resident);
         $ownedIds = $resident->ownedGovernmentIds()
             ->pluck('government_ids.id')
             ->all();

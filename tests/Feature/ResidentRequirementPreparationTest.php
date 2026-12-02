@@ -6,9 +6,9 @@ use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
-function preparationItem($owner, array $attributes = [])
+function preparationItem($owner, array $attributes = [], $set = null)
 {
-    $set = $owner->requirementSets()->create(['application_type' => 'new', 'applicant_type' => 'all']);
+    $set ??= $owner->requirementSets()->create(['application_type' => 'new', 'applicant_type' => 'all']);
     $group = $set->groups()->create(['title' => 'Supporting requirement', 'rule' => 'all']);
     $way = $group->ways()->create(['required_count' => 1]);
     $item = $group->items()->make([
@@ -25,7 +25,7 @@ dataset('preparation targets', [
     'document' => [Document::class, 'document', 'resident_document_preparations'],
 ]);
 
-it('autosaves preparation independently of inventory, other applications and residents', function ($model, $type, $table) {
+it('autosaves preparation while preserving other inventory, applications and residents', function ($model, $type, $table) {
     $user = User::factory()->create();
     $other = User::factory()->create();
     $target = $model::create(['name' => 'Target']);
@@ -59,6 +59,46 @@ it('autosaves preparation independently of inventory, other applications and res
         ->assertOk()->assertJsonPath('data.items', []);
 })->with('preparation targets');
 
+it('checking linked requirements adds both IDs and documents to My IDs and Docs and updates journeys', function ($model, $type, $table) {
+    $user = User::factory()->create();
+    $other = User::factory()->create();
+    $target = $model::create(['name' => 'Application target']);
+    $credential = GovernmentId::create(['name' => 'Supporting ID']);
+    $document = Document::create(['name' => 'Supporting document']);
+    $idItem = preparationItem($target, ['type' => 'government_id', 'government_id_id' => $credential->id]);
+    $set = $idItem->group->requirementSet;
+    $docItem = preparationItem($target, ['type' => 'document', 'document_id' => $document->id], $set);
+    $custom = preparationItem($target, [], $set);
+    $payload = [$type === 'document' ? 'target_document_ids' : 'target_government_id_ids' => [$target->id]];
+    $this->actingAs($user);
+    $saved = $this->postJson('/api/auth/journeys', $payload)->assertCreated()->json('data');
+    $url = "/api/auth/requirement-preparation/$type/$target->id";
+    foreach ([$idItem, $docItem] as $item) {
+        $this->putJson($url, ['item_id' => $item->id, 'prepared' => true, 'add_to_inventory' => true])
+            ->assertOk()->assertJsonPath('data.inventory_updated', true);
+        $this->putJson($url, ['item_id' => $item->id, 'prepared' => true, 'add_to_inventory' => true])
+            ->assertOk()->assertJsonPath('data.inventory_updated', false);
+    }
+    $inventory = $this->getJson('/api/auth/inventory')->assertOk()->json('data');
+    expect(collect($inventory['government_ids'])->firstWhere('id', $credential->id)['owned'])->toBeTrue()
+        ->and(collect($inventory['documents'])->firstWhere('id', $document->id)['owned'])->toBeTrue()
+        ->and($other->ownedGovernmentIds()->count())->toBe(0)
+        ->and($other->ownedDocuments()->count())->toBe(0);
+    $updated = $this->getJson('/api/auth/journeys')->assertOk()->json('data.0');
+    expect($updated['id'])->toBe($saved['id'])
+        ->and($updated['completed_step_identities'])->toBe([])
+        ->and($updated['progress_percentage'])->toBeLessThan(100);
+    $owner = collect($updated['plan']['steps'])->first(fn ($step) => $step['type'] === $type && $step['id'] === $target->id);
+    expect($owner['preparation_readiness']['prepared'])->toBe(2);
+    $preview = $this->postJson('/api/auth/roadmap-plan', $payload)->assertOk()->json('data');
+    $owner = collect($preview['steps'])->first(fn ($step) => $step['type'] === $type && $step['id'] === $target->id);
+    expect($owner['preparation_readiness']['prepared'])->toBe(2);
+    $this->putJson($url, ['item_id' => $idItem->id, 'prepared' => false])->assertOk()->assertJsonPath('data.inventory_updated', false);
+    expect($user->ownedGovernmentIds()->whereKey($credential->id)->exists())->toBeTrue();
+    $this->putJson($url, ['item_id' => $custom->id, 'prepared' => true])->assertOk()->assertJsonPath('data.inventory_updated', false);
+    expect($user->ownedGovernmentIds()->count())->toBe(1)->and($user->ownedDocuments()->count())->toBe(1);
+})->with('preparation targets');
+
 it('requires an authenticated active resident and valid record/item inputs', function () {
     $target = GovernmentId::create(['name' => 'Target']);
     $url = "/api/auth/requirement-preparation/government_id/$target->id";
@@ -77,6 +117,48 @@ it('requires an authenticated active resident and valid record/item inputs', fun
     foreach ([[], ['item_id' => 999999, 'prepared' => true], ['item_id' => 1, 'prepared' => 'invalid']] as $data) {
         $this->putJson($url, $data)->assertUnprocessable();
     }
+});
+
+it('refreshes other saved journeys when a checked requirement becomes an owned target', function () {
+    $user = User::factory()->create();
+    $application = GovernmentId::create(['name' => 'Application']);
+    $credential = GovernmentId::create(['name' => 'Supporting ID']);
+    $item = preparationItem($application, ['type' => 'government_id', 'government_id_id' => $credential->id]);
+    $this->actingAs($user);
+    $this->postJson('/api/auth/journeys', ['target_government_id_ids' => [$application->id]])->assertCreated();
+    $this->postJson('/api/auth/journeys', ['target_government_id_ids' => [$credential->id]])->assertCreated();
+    $this->putJson("/api/auth/requirement-preparation/government_id/$application->id", [
+        'item_id' => $item->id, 'prepared' => true, 'add_to_inventory' => true,
+    ])->assertOk()->assertJsonPath('data.inventory_updated', true);
+    $rows = $this->getJson('/api/auth/journeys')->assertOk()->json('data');
+    $applicationStep = collect($rows[0]['plan']['steps'])->firstWhere('id', $application->id);
+    expect($applicationStep['preparation_readiness']['prepared'])->toBe(1)
+        ->and($rows[0]['completed_step_identities'])->toBe([])
+        ->and($rows[1]['plan']['steps'][0]['already_owned'])->toBeTrue();
+    $preview = $this->postJson('/api/auth/roadmap-plan', ['target_government_id_ids' => [$credential->id]])->assertOk()->json('data');
+    expect($preview['steps'][0]['already_owned'])->toBeTrue();
+});
+
+it('keeps a checked linked requirement in the journey without adding it to inventory when declined', function () {
+    $user = User::factory()->create();
+    $target = GovernmentId::create(['name' => 'Application']);
+    $evidence = Document::create(['name' => 'Birth certificate']);
+    $item = preparationItem($target, ['type' => 'document', 'document_id' => $evidence->id]);
+    $this->actingAs($user);
+    $payload = ['target_government_id_ids' => [$target->id]];
+    $saved = $this->postJson('/api/auth/journeys', $payload)->assertCreated()->json('data');
+    $url = "/api/auth/requirement-preparation/government_id/$target->id";
+    $this->putJson($url, ['item_id' => $item->id, 'prepared' => true, 'add_to_inventory' => false])
+        ->assertOk()->assertJsonPath('data.inventory_updated', false);
+    expect($user->ownedDocuments()->count())->toBe(0);
+    $updated = $this->getJson('/api/auth/journeys')->assertOk()->json('data.0');
+    $owner = collect($updated['plan']['steps'])->firstWhere('id', $target->id);
+    expect($updated['id'])->toBe($saved['id'])
+        ->and($owner['preparation_readiness']['prepared'])->toBe(1)
+        ->and($updated['completed_step_identities'])->toBe([]);
+    $this->putJson($url, ['item_id' => $item->id, 'prepared' => false, 'add_to_inventory' => true])
+        ->assertOk()->assertJsonPath('data.inventory_updated', false);
+    expect($user->ownedDocuments()->count())->toBe(0);
 });
 
 it('uses separate foreign-keyed item namespaces and cascades preparation cleanup', function () {
