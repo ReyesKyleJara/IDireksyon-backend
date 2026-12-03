@@ -39,7 +39,7 @@ it('autosaves preparation while preserving other inventory, applications and res
     $foreign = preparationItem($another);
     $url = "/api/auth/requirement-preparation/$type/$target->id";
     $token = $user->createToken('test')->plainTextToken;
-    $this->withToken($token)->getJson($url)->assertOk()->assertJsonPath('data.items', []);
+    $this->withToken($token)->getJson($url)->assertOk()->assertJsonPath('data.items.0.item_id', $linked->id)->assertJsonPath('data.items.0.prepared', true);
     expect(DB::table($table)->count())->toBe(0);
     foreach ([true, false, true] as $prepared) {
         $this->putJson($url, ['item_id' => $item->id, 'prepared' => $prepared])
@@ -193,7 +193,7 @@ it('rolls back only preparation tables and can recreate them without changing in
         ->and(DB::table('resident_id_preparations')->count())->toBe(0);
 });
 
-it('leaves owned documents unchecked until the resident confirms and preserves explicit choices', function () {
+it('checks linked owned documents by default and preserves explicit unchecked choices', function () {
     $user = User::factory()->create();
     $target = GovernmentId::create(['name' => 'Application']);
     $document = Document::create(['name' => 'Birth certificate']);
@@ -201,7 +201,7 @@ it('leaves owned documents unchecked until the resident confirms and preserves e
     $item = preparationItem($target, ['type' => 'document', 'document_id' => $document->id]);
     $url = "/api/auth/requirement-preparation/government_id/$target->id";
     $this->withToken($user->createToken('test')->plainTextToken)->getJson($url)
-        ->assertOk()->assertJsonPath('data.items', []);
+        ->assertOk()->assertJsonPath('data.items.0.item_id', $item->id)->assertJsonPath('data.items.0.prepared', true);
     $this->putJson($url, ['item_id' => $item->id, 'prepared' => true])->assertOk();
     $this->getJson($url)->assertOk()->assertJsonPath('data.items.0.prepared', true);
     $this->putJson($url, ['item_id' => $item->id, 'prepared' => false])->assertOk();

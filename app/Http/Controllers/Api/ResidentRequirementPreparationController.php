@@ -34,9 +34,7 @@ class ResidentRequirementPreparationController extends Controller
     {
         [$items, $table] = $this->scope($request, $recordType, $recordId);
 
-        $saved = DB::table($table)->where('user_id', $request->user()->id)
-            ->pluck('prepared', 'requirement_item_id');
-        // Only explicit choices count; owning an item never marks it prepared.
+        $saved = collect(app(RequirementPreparation::class)->forResident($request->user(), includeInventory: true)[$recordType]);
         $selections = $items->orderBy('id')->get()
             ->filter(fn ($item) => $saved->has($item->id))
             ->map(fn ($item) => ['item_id' => $item->id, 'prepared' => (bool) $saved[$item->id]])

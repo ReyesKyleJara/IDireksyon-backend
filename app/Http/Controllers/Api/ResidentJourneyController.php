@@ -227,7 +227,7 @@ class ResidentJourneyController extends Controller
             $saved = ResidentJourney::where('user_id', $user->id)->lockForUpdate()->findOrFail($journey);
             $plan = $planner->build($user, $saved->plan['target_government_id_ids'] ?? [], $saved->plan['target_document_ids'] ?? []);
             if ($plan['blocked']) {
-                throw ValidationException::withMessages(['journey' => 'Part of this Roadmap is currently unavailable. Check with the issuing agency.']);
+                throw ValidationException::withMessages(['journey' => 'Part of this Journey is currently unavailable. Check with the issuing agency.']);
             }
             $saved->forceFill(['plan' => $plan, 'updated_at' => now()])->save();
 
@@ -235,7 +235,7 @@ class ResidentJourneyController extends Controller
         });
     }
 
-    /** Removes this Roadmap, its progress and its choices. Inventory and Preparation stay. */
+    /** Removes this Journey, its progress and its choices. Inventory and Preparation stay. */
     public function destroy(Request $request, int $journey): JsonResponse
     {
         $user = $this->resident($request);

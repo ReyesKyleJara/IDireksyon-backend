@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\ResidentJourney;
 use App\Models\GovernmentIdRequirementItem;
+use App\Models\DocumentRequirementItem;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 
@@ -15,12 +16,21 @@ class RequirementPreparation
         return $type === 'document' ? 'resident_document_preparations' : 'resident_id_preparations';
     }
 
-    public function forResident(User $resident): array
+    public function forResident(User $resident, bool $includeInventory = false): array
     {
         $result = [];
+        $ownedIds = $resident->ownedGovernmentIds()->pluck('government_ids.id');
+        $ownedDocuments = $resident->ownedDocuments()->pluck('documents.id');
         foreach (['government_id', 'document'] as $type) {
-            $result[$type] = DB::table(self::table($type))->where('user_id', $resident->id)
+            $model = $type === 'document' ? DocumentRequirementItem::class : GovernmentIdRequirementItem::class;
+            $inferred = ! $includeInventory ? [] : $model::query()->where(fn ($query) => $query
+                ->where(fn ($query) => $query->where('type', 'government_id')->whereIn('government_id_id', $ownedIds))
+                ->orWhere(fn ($query) => $query->where('type', 'document')->whereIn('document_id', $ownedDocuments)))
+                ->pluck('id')->mapWithKeys(fn ($id) => [$id => true])->all();
+            $saved = DB::table(self::table($type))->where('user_id', $resident->id)
                 ->pluck('prepared', 'requirement_item_id')->map(fn ($value) => (bool) $value)->all();
+            // Explicit unchecked choices override the Inventory default.
+            $result[$type] = array_replace($inferred, $saved);
         }
 
         return $result;

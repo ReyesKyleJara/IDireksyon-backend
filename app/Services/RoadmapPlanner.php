@@ -60,7 +60,7 @@ class RoadmapPlanner
                 $item = collect($currentItem['accepted_ways'] ?? [])->flatMap(fn ($way) => $way['items'])
                     ->firstWhere('item_id', $resolution['item_id'] ?? null);
                 if (! ($item['confirmed'] ?? false)) {
-                    throw ValidationException::withMessages(['resolution' => 'This item is no longer confirmed. Reload your Roadmap.']);
+                    throw ValidationException::withMessages(['resolution' => 'This item is no longer confirmed. Reload your Journey.']);
                 }
                 unset($choice['confirmed'][$confirmation], $choice['copy_answers'][$confirmation]);
                 $choice['items'] = array_values(array_diff($choice['items'] ?? [], [$legacy]));
@@ -192,7 +192,7 @@ class RoadmapPlanner
     {
         $owner = str_ends_with($key, ':path') ? substr($key, 0, -5) : null;
         if (! ($owner !== null ? isset($selections['paths'][$owner]) : isset($selections['groups'][$key]))) {
-            throw ValidationException::withMessages(['resolution' => 'This choice is no longer saved. Reload your Roadmap.']);
+            throw ValidationException::withMessages(['resolution' => 'This choice is no longer saved. Reload your Journey.']);
         }
         if ($owner === null) {
             unset($selections['groups'][$key]);
@@ -1018,7 +1018,7 @@ class RoadmapPlanner
         foreach ($options as &$option) {
             $reasons = [];
             if ($option['uses_owned_documents']) $reasons[] = 'Uses documents you already have';
-            if ($option['uses_roadmap_documents']) $reasons[] = 'Uses documents already in your Roadmap';
+            if ($option['uses_roadmap_documents']) $reasons[] = 'Uses documents already in your Journey';
             if ($option['no_additional_id_required']) $reasons[] = 'No additional ID required';
             if (collect($options)->contains(fn ($other) => $other['preparation_steps'] > $option['preparation_steps'])) $reasons[] = 'Fewer preparation steps';
             $comparable = array_filter($options, fn ($other) => $this->practicalRank($other) === $this->practicalRank($option));
