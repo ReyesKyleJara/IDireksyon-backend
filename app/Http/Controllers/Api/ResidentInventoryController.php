@@ -31,14 +31,15 @@ class ResidentInventoryController extends Controller
         return response()->json([
             'data' => [
                 'government_ids' => GovernmentId::query()
-                    ->with(['prerequisites.governmentId', 'prerequisites.document'])
+                    ->with(['agency', 'prerequisites.governmentId', 'prerequisites.document'])
                     ->orderBy('name')
-                    ->get(['id', 'name', 'acronym', 'image_path', 'application_availability', 'acquisition_type', 'target_group', 'guidance_mode', 'include_in_smart_sequencing'])
+                    ->get(['id', 'name', 'acronym', 'agency_id', 'image_path', 'application_availability', 'acquisition_type', 'target_group', 'guidance_mode', 'include_in_smart_sequencing'])
                     ->map(fn (GovernmentId $governmentId) => [
                         'id' => $governmentId->id,
                         'name' => $governmentId->name,
                         'acronym' => $governmentId->acronym,
                         'image_url' => $governmentId->image_url,
+                        'issued_by' => $governmentId->agency?->name,
                         'application_availability' => $governmentId->application_availability,
                         'acquisition_type' => $governmentId->acquisition_type,
                         'target_group' => $governmentId->target_group,
@@ -54,14 +55,15 @@ class ResidentInventoryController extends Controller
                     ->values(),
 
                 'documents' => Document::query()
-                    ->with(['prerequisites.governmentId', 'prerequisites.document'])
+                    ->with(['agency', 'prerequisites.governmentId', 'prerequisites.document'])
                     ->orderBy('name')
-                    ->get(['id', 'name', 'acronym', 'image_path', 'application_availability', 'acquisition_type', 'target_group', 'guidance_mode', 'include_in_smart_sequencing'])
+                    ->get(['id', 'name', 'acronym', 'agency_id', 'issued_by', 'image_path', 'application_availability', 'acquisition_type', 'target_group', 'guidance_mode', 'include_in_smart_sequencing'])
                     ->map(fn (Document $document) => [
                         'id' => $document->id,
                         'name' => $document->name,
                         'acronym' => $document->acronym,
                         'image_url' => $document->image_url,
+                        'issued_by' => $document->agency?->name ?? $document->issued_by,
                         'application_availability' => $document->application_availability,
                         'acquisition_type' => $document->acquisition_type,
                         'target_group' => $document->target_group,

@@ -4,6 +4,23 @@ use App\Models\Barangay;
 use App\Models\Document;
 use App\Models\GovernmentId;
 use App\Models\User;
+use App\Models\Agency;
+
+test('inventory exposes encoded issuing agencies without inventing missing names', function () {
+    $resident = User::factory()->create();
+    $agency = Agency::create(['name' => 'Encoded issuing agency']);
+    $id = GovernmentId::create(['name' => 'Agency ID', 'agency_id' => $agency->id]);
+    $document = Document::create(['name' => 'Agency document', 'agency_id' => $agency->id]);
+    $legacy = Document::create(['name' => 'Legacy document', 'issued_by' => 'Encoded legacy issuer']);
+    $missing = GovernmentId::create(['name' => 'No issuer']);
+    $data = $this->actingAs($resident)->getJson('/api/auth/inventory')->assertOk()->json('data');
+    $ids = collect($data['government_ids'])->keyBy('id');
+    $documents = collect($data['documents'])->keyBy('id');
+    expect($ids[$id->id]['issued_by'])->toBe($agency->name)
+        ->and($documents[$document->id]['issued_by'])->toBe($agency->name)
+        ->and($documents[$legacy->id]['issued_by'])->toBe('Encoded legacy issuer')
+        ->and($ids[$missing->id]['issued_by'])->toBeNull();
+});
 
 test('inventory includes public catalog image URLs for IDs and documents', function () {
     $resident = User::factory()->create();
