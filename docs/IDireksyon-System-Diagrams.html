@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IDireksyon system flowcharts and data flow diagrams</title>
+<style>
+:root { color-scheme: light; --ink: #172b39; --muted: #476173; --line: #c7d6df; --accent: #155e63; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #f4f7fa; color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+header { background: #172c3d; color: #fff; }
+.header, main { max-width: 1320px; margin: auto; padding: 1.75rem clamp(1rem, 5vw, 3rem); }
+h1, h2 { margin: 0; line-height: 1.15; letter-spacing: -.02em; }
+h1 { font-size: clamp(1.8rem, 5vw, 3rem); }
+h2 { font-size: clamp(1.3rem, 3vw, 1.8rem); }
+.header p { margin: .55rem 0 0; color: #d0e1e9; }
+nav { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1.3rem; }
+a { color: var(--accent); text-underline-offset: .15em; }
+nav a { background: white; border: 1px solid var(--line); border-radius: .35rem; padding: .35rem .6rem; font-size: .9rem; }
+a:focus-visible, .canvas:focus-visible { outline: 3px solid #a5610d; outline-offset: 2px; }
+.figure { margin: 2rem 0; scroll-margin-top: 1rem; }
+.caption, .notes { color: var(--muted); font-size: .95rem; }
+.caption { margin: .4rem 0 .7rem; }
+.notes { margin: .65rem 0 0; padding-left: 1.35rem; }
+.notes li + li { margin-top: .2rem; }
+.legend { display: flex; flex-wrap: wrap; gap: .5rem 1.3rem; padding: .65rem .9rem; border: 1px solid var(--line); background: white; font-size: .88rem; }
+.canvas { overflow: auto; background: white; border: 1px solid var(--line); border-radius: .5rem; }
+svg { display: block; width: 100%; min-width: 1000px; height: auto; margin: auto; }
+.node rect, .node polygon { stroke: #567185; stroke-width: 1.45; }
+.node.action rect { fill: #f2f8fb; }
+.node.terminal rect, .node.process rect { fill: #dff0ed; stroke: #3b7677; }
+.node.decision polygon { fill: #fff2d9; stroke: #94713e; }
+.node.external rect { fill: #f8f3e8; stroke: #8d7950; }
+.store-fill { fill: #edf3fa; }
+.store-outline { fill: none; stroke: #597894; stroke-width: 1.45; }
+.node-label { fill: #172b39; text-anchor: middle; font-size: 14px; }
+.node-label tspan:first-child { font-weight: 700; }
+.edge-label { fill: #304b60; font-size: 12px; font-weight: 550; text-anchor: middle; paint-order: stroke; stroke: white; stroke-width: 3.5px; stroke-linejoin: round; }
+.connector { fill: none; stroke: #435a6b; stroke-width: 1.35; stroke-linejoin: round; }
+.row-rule { stroke: #dce7ec; fill: none; }
+.reference { margin-top: 2rem; border-top: 1px solid var(--line); padding-top: 1rem; font-size: .9rem; color: var(--muted); }
+.reference p { margin: .45rem 0; }
+@media print {
+  @page { size: A4 landscape; margin: 9mm; }
+  body, header { background: white; color: black; }
+  header, nav, .legend, .reference { display: none; }
+  main { max-width: none; padding: 0; }
+  .figure { break-after: page; break-inside: avoid; margin: 0; }
+  .figure:last-of-type { break-after: auto; }
+  h2 { font-size: 16pt; }
+  .canvas { overflow: visible; border: 0; }
+  svg { width: auto; min-width: 0; max-width: 100%; max-height: 148mm; }
+  .caption, .notes { font-size: 9pt; line-height: 1.26; }
+  svg, .canvas { print-color-adjust: exact; }
+}
+</style>
+</head>
+<body>
+<header><div class="header">
+<h1>IDireksyon system diagrams</h1>
+<p>System flowcharts and data flow diagrams · 3 December 2026</p>
+</div></header>
+<main>
+<nav aria-label="Diagram sections">
+<a href="#resident-flow">System flowchart · Resident app</a>
+<a href="#cms-flow">System flowchart · Staff CMS</a>
+<a href="#dfd-context">Data flow diagram · Context</a>
+<a href="#dfd-resident">Level 1 · Resident</a>
+<a href="#dfd-cms">Level 1 · CMS</a>
+</nav>
+<div class="legend" aria-label="Legend">
+<span><strong>Flowchart</strong> · Rounded ends show a start, rectangles show actions, and diamonds show decisions.</span>
+<span><strong>DFD</strong> · Square-cornered boxes identify external entities, rounded boxes identify processes, and open boxes identify data stores. Arrow labels name the data being transferred.</span>
+</div>
+<section class="figure" id="resident-flow">
+<h2>System flowchart · Resident app</h2>
+<p class="caption">A restored session or successful login opens Home. New registrations go through profile setup. Residents can move between the directory, inventory, and roadmap.</p>
+<div class="canvas" tabindex="0" aria-label="Scrollable diagram"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 696" role="img" aria-labelledby="label-resident-flow">
+<title id="label-resident-flow">System flowchart · Resident app</title>
+<defs><marker id="arrow-resident-flow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#435a6b"/></marker></defs>
+<g data-from="start" data-to="session"><path class="connector" marker-end="url(#arrow-resident-flow)" d="M195 60 L235 60"/></g>
+<g data-from="session" data-to="home"><path class="connector" marker-end="url(#arrow-resident-flow)" d="M425 60 L595 60"/><text class="edge-label" x="510" y="50"><tspan x="510" dy="0">Yes</tspan></text></g>
+<g data-from="session" data-to="access"><path class="connector" marker-end="url(#arrow-resident-flow)" d="M330 106 L330 146"/><text class="edge-label" x="352" y="130"><tspan x="352" dy="0">No</tspan></text></g>
+<g data-from="access" data-to="login"><path class="connector" marker-end="url(#arrow-resident-flow)" d="M280 204 L280 229 L115 229 L115 256"/><text class="edge-label" x="173" y="219"><tspan x="173" dy="0">Login</tspan></text></g>
+<g data-from="access" data-to="signup"><path class="connector" marker-end="url(#arrow-resident-flow)" d="M380 204 L380 229 L430 229 L430 256"/><text class="edge-label" x="452" y="220"><tspan x="452" dy="0">Signup</tspan></text></g>
+<g data-from="login" data-to="home"><path class="connector" marker-end="url(#arrow-resident-flow)" d="M65 256 L65 109 L15 109 L15 12 L687 12 L687 31"/><text class="edge-label" x="519" y="28"><tspan x="519" dy="0">Successful login</tspan></text></g>
+<g data-from="signup" data-to="profile"><path class="connector" marker-end="url(#arrow-resident-flow)" d="M430 314 L430 361"/><text class="edge-label" x="466" y="341"><tspan x="466" dy="0">Success</tspan></text></g>
+<g data-from="profile" data-to="home"><path class="connector" marker-end="url(#arrow-resident-flow)" d="M556 390 L565 390 L565 91 L630 91 L630 89"/></g>
+<g data-from="home" data-to="directory"><path class="connector" marker-end="url(#arrow-resident-flow)" d="M687 89 L687 141"/></g>
+<g data-from="home" data-to="office"><path class="connector" marker-end="url(#arrow-resident-flow)" d="M779 60 L999 60 L999 141"/></g>
+<g data-from="home" data-to="inventory"><path class="connector" marker-end="url(#arrow-resident-flow)" d="M779 72 L839 72 L839 280 L810 280"/></g>
+<g data-from="home" data-to="targets"><path class="connector" marker-end="url(#arrow-resident-flow)" d="M779 84 L856 84 L856 390 L810 390"/></g>
+<g data-from="targets" data-to="plan"><path class="connector" marker-end="url(#arrow-resident-flow)" d="M810 402 L871 402"/></g>
+<g data-from="plan" data-to="canSave"><path class="connector" marker-end="url(#arrow-resident-flow)" d="M999 419 L999 456"/></g>
+<g data-from="canSave" data-to="revise"><path class="connector" marker-end="url(#arrow-resident-flow)" d="M885 504 L814 504"/><text class="edge-label" x="848" y="493"><tspan x="848" dy="0">No</tspan></text></g>
+<g data-from="revise" data-to="targets"><path class="connector" marker-end="url(#arrow-resident-flow)" d="M687 475 L687 419"/><text class="edge-label" x="660" y="449"><tspan x="660" dy="0">Revise</tspan></text></g>
+<g data-from="canSave" data-to="save"><path class="connector" marker-end="url(#arrow-resident-flow)" d="M999 552 L999 571"/><text class="edge-label" x="1025" y="565"><tspan x="1025" dy="0">Yes</tspan></text></g>
+<g data-node="start" class="node terminal"><rect x="25" y="31" width="170" height="58" rx="29"/><text class="node-label" x="110" y="64"><tspan x="110" dy="0">Open resident app</tspan></text></g>
+<g data-node="session" class="node decision"><polygon points="235,60 330,14 425,60 330,106"/><text class="node-label" x="330" y="55.5"><tspan x="330" dy="0">Saved session</tspan><tspan x="330" dy="17">usable?</tspan></text></g>
+<g data-node="access" class="node action"><rect x="217" y="146" width="226" height="58" rx="6"/><text class="node-label" x="330" y="170.5"><tspan x="330" dy="0">Onboard if needed</tspan><tspan x="330" dy="17">Choose login or signup</tspan></text></g>
+<g data-node="login" class="node action"><rect x="6" y="256" width="218" height="58" rx="6"/><text class="node-label" x="115" y="280.5"><tspan x="115" dy="0">Log in</tspan><tspan x="115" dy="17">Email or mobile + password</tspan></text></g>
+<g data-node="signup" class="node action"><rect x="310" y="256" width="240" height="58" rx="6"/><text class="node-label" x="430" y="280.5"><tspan x="430" dy="0">Register account</tspan><tspan x="430" dy="17">Email code or mobile signup</tspan></text></g>
+<g data-node="profile" class="node action"><rect x="304" y="361" width="252" height="58" rx="6"/><text class="node-label" x="430" y="385.5"><tspan x="430" dy="0">Complete profile setup</tspan><tspan x="430" dy="17">Barangay, profile, initial inventory</tspan></text></g>
+<g data-node="home" class="node action"><rect x="595" y="31" width="184" height="58" rx="6"/><text class="node-label" x="687" y="55.5"><tspan x="687" dy="0">Home</tspan><tspan x="687" dy="17">Choose a feature</tspan></text></g>
+<g data-node="directory" class="node action"><rect x="561" y="141" width="252" height="58" rx="6"/><text class="node-label" x="687" y="165.5"><tspan x="687" dy="0">Browse IDs or documents</tspan><tspan x="687" dy="17">View requirements, guides, and fees</tspan></text></g>
+<g data-node="office" class="node action"><rect x="871" y="141" width="256" height="58" rx="6"/><text class="node-label" x="999" y="165.5"><tspan x="999" dy="0">Open Office Finder</tspan><tspan x="999" dy="17">View offices or request directions</tspan></text></g>
+<g data-node="inventory" class="node action"><rect x="564" y="251" width="246" height="58" rx="6"/><text class="node-label" x="687" y="275.5"><tspan x="687" dy="0">Manage inventory</tspan><tspan x="687" dy="17">Update owned IDs and documents</tspan></text></g>
+<g data-node="targets" class="node action"><rect x="564" y="361" width="246" height="58" rx="6"/><text class="node-label" x="687" y="385.5"><tspan x="687" dy="0">Build roadmap</tspan><tspan x="687" dy="17">Select ID or document targets</tspan></text></g>
+<g data-node="plan" class="node action"><rect x="871" y="361" width="256" height="58" rx="6"/><text class="node-label" x="999" y="385.5"><tspan x="999" dy="0">Review suggested order</tspan><tspan x="999" dy="17">Resolve choices if needed</tspan></text></g>
+<g data-node="canSave" class="node decision"><polygon points="885,504 999,456 1113,504 999,552"/><text class="node-label" x="999" y="499.5"><tspan x="999" dy="0">Can the journey</tspan><tspan x="999" dy="17">be confirmed?</tspan></text></g>
+<g data-node="revise" class="node action"><rect x="560" y="475" width="254" height="58" rx="6"/><text class="node-label" x="687" y="499.5"><tspan x="687" dy="0">Review blockers or targets</tspan><tspan x="687" dy="17">All-owned plans need no journey</tspan></text></g>
+<g data-node="save" class="node action"><rect x="864" y="571" width="270" height="58" rx="6"/><text class="node-label" x="999" y="595.5"><tspan x="999" dy="0">Confirm and open saved journey</tspan><tspan x="999" dy="17">Track steps and acquired items</tspan></text></g>
+</svg></div>
+<ul class="notes"><li>Email signup verifies a code before registration. Mobile signup uses a phone number and password. Login or signup validation errors keep the resident on the form.</li><li>The planner uses the resident’s profile and inventory, along with catalog requirements. An acquisition milestone can add the item to inventory. A completed guide step alone records progress.</li><li>If the network is unavailable, the app can show saved catalog and journey data when a local copy is available.</li></ul>
+</section>
+<section class="figure" id="cms-flow">
+<h2>System flowchart · Staff CMS</h2>
+<p class="caption">An active Researcher or Super Admin can sign in. The CMS checks permissions for the selected action.</p>
+<div class="canvas" tabindex="0" aria-label="Scrollable diagram"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 650" role="img" aria-labelledby="label-cms-flow">
+<title id="label-cms-flow">System flowchart · Staff CMS</title>
+<defs><marker id="arrow-cms-flow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#435a6b"/></marker></defs>
+<g data-from="start" data-to="login"><path class="connector" marker-end="url(#arrow-cms-flow)" d="M185 65 L220 65"/></g>
+<g data-from="login" data-to="allowed"><path class="connector" marker-end="url(#arrow-cms-flow)" d="M410 65 L450 65"/></g>
+<g data-from="allowed" data-to="error"><path class="connector" marker-end="url(#arrow-cms-flow)" d="M560 113 L560 161 L495 161"/><text class="edge-label" x="543" y="152"><tspan x="543" dy="0">No</tspan></text></g>
+<g data-from="error" data-to="login"><path class="connector" marker-end="url(#arrow-cms-flow)" d="M305 161 L272 161 L272 94"/><text class="edge-label" x="270" y="151"><tspan x="270" dy="0">Retry</tspan></text></g>
+<g data-from="allowed" data-to="dashboard"><path class="connector" marker-end="url(#arrow-cms-flow)" d="M670 65 L725.5 65"/><text class="edge-label" x="698" y="54"><tspan x="698" dy="0">Yes</tspan></text></g>
+<g data-from="dashboard" data-to="catalog"><path class="connector" marker-end="url(#arrow-cms-flow)" d="M800 94 L800 190 L190 190 L190 221"/></g>
+<g data-from="dashboard" data-to="evidence"><path class="connector" marker-end="url(#arrow-cms-flow)" d="M838 94 L838 204 L585 204 L585 221"/></g>
+<g data-from="dashboard" data-to="admin"><path class="connector" marker-end="url(#arrow-cms-flow)" d="M886 94 L886 195 L974 195 L974 221"/></g>
+<g data-from="catalog" data-to="validate"><path class="connector" marker-end="url(#arrow-cms-flow)" d="M190 279 L190 318"/></g>
+<g data-from="validate" data-to="fix"><path class="connector" marker-end="url(#arrow-cms-flow)" d="M190 418 L190 446"/><text class="edge-label" x="207" y="439"><tspan x="207" dy="0">No</tspan></text></g>
+<g data-from="validate" data-to="saved"><path class="connector" marker-end="url(#arrow-cms-flow)" d="M77 368 L38 368 L38 584 L79 584"/><text class="edge-label" x="56" y="357"><tspan x="56" dy="0">Yes</tspan></text></g>
+<g data-from="evidence" data-to="outcome"><path class="connector" marker-end="url(#arrow-cms-flow)" d="M585 279 L585 314"/></g>
+<g data-from="outcome" data-to="documented"><path class="connector" marker-end="url(#arrow-cms-flow)" d="M480 360 L468 360 L468 455"/><text class="edge-label" x="431" y="348"><tspan x="431" dy="0">Documented</tspan></text></g>
+<g data-from="outcome" data-to="review"><path class="connector" marker-end="url(#arrow-cms-flow)" d="M690 360 L745 360 L745 455"/><text class="edge-label" x="830" y="349"><tspan x="830" dy="0">Agency request or response</tspan></text></g>
+<g data-from="review" data-to="decision"><path class="connector" marker-end="url(#arrow-cms-flow)" d="M810 513 L810 581 L827 581"/></g>
+<g data-node="start" class="node terminal"><rect x="35" y="36" width="150" height="58" rx="29"/><text class="node-label" x="110" y="69"><tspan x="110" dy="0">Open CMS</tspan></text></g>
+<g data-node="login" class="node action"><rect x="220" y="36" width="190" height="58" rx="6"/><text class="node-label" x="315" y="60.5"><tspan x="315" dy="0">Enter username</tspan><tspan x="315" dy="17">and password</tspan></text></g>
+<g data-node="allowed" class="node decision"><polygon points="450,65 560,17 670,65 560,113"/><text class="node-label" x="560" y="60.5"><tspan x="560" dy="0">Valid login and</tspan><tspan x="560" dy="17">active CMS role?</tspan></text></g>
+<g data-node="error" class="node action"><rect x="305" y="132" width="190" height="58" rx="6"/><text class="node-label" x="400" y="156.5"><tspan x="400" dy="0">Show login error</tspan><tspan x="400" dy="17">Retry when allowed</tspan></text></g>
+<g data-node="dashboard" class="node action"><rect x="725.5" y="36" width="225" height="58" rx="6"/><text class="node-label" x="838" y="60.5"><tspan x="838" dy="0">Open CMS dashboard</tspan><tspan x="838" dy="17">Choose an authorized task</tspan></text></g>
+<g data-node="catalog" class="node action"><rect x="55" y="221" width="270" height="58" rx="6"/><text class="node-label" x="190" y="245.5"><tspan x="190" dy="0">Maintain the catalog</tspan><tspan x="190" dy="17">IDs, documents, agencies, offices</tspan></text></g>
+<g data-node="evidence" class="node action"><rect x="437.5" y="221" width="295" height="58" rx="6"/><text class="node-label" x="585" y="245.5"><tspan x="585" dy="0">Record agency evidence</tspan><tspan x="585" dy="17">Attach references to the catalog entry</tspan></text></g>
+<g data-node="admin" class="node action"><rect x="841.5" y="221" width="265" height="58" rx="6"/><text class="node-label" x="974" y="245.5"><tspan x="974" dy="0">Super Admin tasks</tspan><tspan x="974" dy="17">Manage staff or view audit logs</tspan></text></g>
+<g data-node="validate" class="node decision"><polygon points="77,368 190,318 303,368 190,418"/><text class="node-label" x="190" y="363.5"><tspan x="190" dy="0">Authorized edit</tspan><tspan x="190" dy="17">and valid input?</tspan></text></g>
+<g data-node="outcome" class="node decision"><polygon points="480,360 585,314 690,360 585,406"/><text class="node-label" x="585" y="355.5"><tspan x="585" dy="0">Evidence</tspan><tspan x="585" dy="17">workflow?</tspan></text></g>
+<g data-node="fix" class="node action"><rect x="54" y="446" width="272" height="58" rx="6"/><text class="node-label" x="190" y="470.5"><tspan x="190" dy="0">Show validation or access result</tspan><tspan x="190" dy="17">Correct fields when permitted</tspan></text></g>
+<g data-node="documented" class="node action"><rect x="342" y="455" width="252" height="58" rx="6"/><text class="node-label" x="468" y="479.5"><tspan x="468" dy="0">Save documented evidence</tspan><tspan x="468" dy="17">Separate from agency confirmation</tspan></text></g>
+<g data-node="review" class="node action"><rect x="605" y="455" width="280" height="58" rx="6"/><text class="node-label" x="745" y="479.5"><tspan x="745" dy="0">Submit for review</tspan><tspan x="745" dy="17">Record an outcome or pending request</tspan></text></g>
+<g data-node="saved" class="node action"><rect x="79" y="555" width="222" height="58" rx="6"/><text class="node-label" x="190" y="579.5"><tspan x="190" dy="0">Save catalog changes</tspan><tspan x="190" dy="17">Record audited changes</tspan></text></g>
+<g data-node="decision" class="node action"><rect x="827" y="552" width="286" height="58" rx="6"/><text class="node-label" x="970" y="576.5"><tspan x="970" dy="0">Eligible Super Admin review</tspan><tspan x="970" dy="17">Approve or return to draft</tspan></text></g>
+</svg></div>
+<ul class="notes"><li>Approval requires an eligible submitted outcome and a different Super Admin from the recorder. The recorder can reopen a pending request to add the agency’s response.</li><li>Resident catalog pages show a public summary where applicable. Staff evidence and the audit trail remain in the CMS.</li></ul>
+</section>
+<section class="figure" id="dfd-context">
+<h2>Data flow diagram · Context</h2>
+<p class="caption">The system boundary includes the resident app, the staff CMS, and the Laravel backend. The context diagram shows how the whole system exchanges data with people and external services.</p>
+<div class="canvas" tabindex="0" aria-label="Scrollable diagram"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 450" role="img" aria-labelledby="label-dfd-context">
+<title id="label-dfd-context">Data flow diagram · Context</title>
+<defs><marker id="arrow-dfd-context" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#435a6b"/></marker></defs>
+<g data-from="resident" data-to="system"><path class="connector" marker-end="url(#arrow-dfd-context)" d="M210 100 L275.25 179 L471 179"/><text class="edge-label" x="373.125" y="159"><tspan x="373.125" dy="0">Credentials, profile, catalog requests,</tspan><tspan x="373.125" dy="14">targets and progress updates</tspan></text></g><g data-from="system" data-to="resident"><path class="connector" marker-end="url(#arrow-dfd-context)" d="M471 207 L275.25 207 L210 130"/><text class="edge-label" x="373.125" y="219"><tspan x="373.125" dy="0">Session, guidance, office data</tspan><tspan x="373.125" dy="14">and progress status</tspan></text></g>
+<g data-from="staff" data-to="system"><path class="connector" marker-end="url(#arrow-dfd-context)" d="M210 320 L275.25 241 L471 241"/><text class="edge-label" x="373.125" y="221"><tspan x="373.125" dy="0">Credentials, catalog edits, evidence,</tspan><tspan x="373.125" dy="14">review and account actions</tspan></text></g><g data-from="system" data-to="staff"><path class="connector" marker-end="url(#arrow-dfd-context)" d="M471 269 L275.25 269 L210 350"/><text class="edge-label" x="373.125" y="281"><tspan x="373.125" dy="0">Session, catalog and review status,</tspan><tspan x="373.125" dy="14">accounts and audit records</tspan></text></g>
+<g data-from="system" data-to="mail"><path class="connector" marker-end="url(#arrow-dfd-context)" d="M721 177 L786.5 115 L983 115"/><text class="edge-label" x="884.75" y="106"><tspan x="884.75" dy="0">Verification or password-reset message</tspan></text></g>
+<g data-from="system" data-to="maps"><path class="connector" marker-end="url(#arrow-dfd-context)" d="M721 252 L786.5 320 L983 320"/><text class="edge-label" x="884.75" y="300"><tspan x="884.75" dy="0">Map requests, route coordinates</tspan><tspan x="884.75" dy="14">or office lookup text</tspan></text></g><g data-from="maps" data-to="system"><path class="connector" marker-end="url(#arrow-dfd-context)" d="M983 350 L786.5 350 L721 275"/><text class="edge-label" x="884.75" y="362"><tspan x="884.75" dy="0">Map content, route estimates</tspan><tspan x="884.75" dy="14">or place match</tspan></text></g>
+<g data-node="resident" class="node external"><rect x="26" y="82" width="184" height="66" rx="0"/><text class="node-label" x="118" y="119"><tspan x="118" dy="0">Resident</tspan></text></g>
+<g data-node="staff" class="node external"><rect x="26" y="302" width="184" height="66" rx="0"/><text class="node-label" x="118" y="330.5"><tspan x="118" dy="0">CMS staff</tspan><tspan x="118" dy="17">Researcher / Super Admin</tspan></text></g>
+<g data-node="system" class="node process"><rect x="471" y="159" width="250" height="132" rx="17"/><text class="node-label" x="596" y="220.5"><tspan x="596" dy="0">0 · IDireksyon</tspan><tspan x="596" dy="17">Resident app, CMS and backend</tspan></text></g>
+<g data-node="mail" class="node external"><rect x="983" y="82" width="192" height="66" rx="0"/><text class="node-label" x="1079" y="119"><tspan x="1079" dy="0">Email delivery service</tspan></text></g>
+<g data-node="maps" class="node external"><rect x="983" y="302" width="192" height="66" rx="0"/><text class="node-label" x="1079" y="339"><tspan x="1079" dy="0">Google Maps Platform</tspan></text></g>
+</svg></div>
+<ul class="notes"><li>The mail service delivers verification codes and password-reset messages to the resident’s inbox. Email delivery is initiated by IDireksyon.</li><li>The resident app displays Google maps. Optional route requests use the resident’s origin and the office destination. The CMS can look up an office location when configured.</li></ul>
+</section>
+<section class="figure" id="dfd-resident">
+<h2>Data flow diagram · Level 1 resident processes</h2>
+<p class="caption">Processes 1.0–4.0 handle account access, catalog guidance, inventory, and journeys. Repeated boxes with the same label represent the same actor or data store.</p>
+<div class="canvas" tabindex="0" aria-label="Scrollable diagram"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 676" role="img" aria-labelledby="label-dfd-resident">
+<title id="label-dfd-resident">Data flow diagram · Level 1 resident processes</title>
+<defs><marker id="arrow-dfd-resident" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#435a6b"/></marker></defs>
+
+<g data-from="actor-1-0" data-to="process-1-0"><path class="connector" marker-end="url(#arrow-dfd-resident)" d="M201 80 L254.5 80 L415 80"/><text class="edge-label" x="334.75" y="60"><tspan x="334.75" dy="0">Signup, login or reset data</tspan><tspan x="334.75" dy="14">Profile and account changes</tspan></text></g><g data-from="process-1-0" data-to="actor-1-0"><path class="connector" marker-end="url(#arrow-dfd-resident)" d="M415 96 L254.5 96 L201 96"/><text class="edge-label" x="334.75" y="108"><tspan x="334.75" dy="0">Session token, profile</tspan><tspan x="334.75" dy="14">or validation status</tspan></text></g>
+<g data-from="process-1-0" data-to="D1-1-0"><path class="connector" marker-end="url(#arrow-dfd-resident)" d="M637 64 L723 29 L981 29"/><text class="edge-label" x="852" y="20"><tspan x="852" dy="0">Account changes, token or challenge records</tspan></text></g><g data-from="D1-1-0" data-to="process-1-0"><path class="connector" marker-end="url(#arrow-dfd-resident)" d="M981 43 L723 43 L637 74"/><text class="edge-label" x="852" y="59"><tspan x="852" dy="0">Account, token and challenge records</tspan></text></g>
+<g data-from="process-1-0" data-to="D3-1-0"><path class="connector" marker-end="url(#arrow-dfd-resident)" d="M637 83 L723 81 L981 81"/><text class="edge-label" x="852" y="72"><tspan x="852" dy="0">Initial inventory from profile setup</tspan></text></g><g data-from="D3-1-0" data-to="process-1-0"><path class="connector" marker-end="url(#arrow-dfd-resident)" d="M981 95 L723 95 L637 93"/><text class="edge-label" x="852" y="111"><tspan x="852" dy="0">Owned items for profile response</tspan></text></g>
+<g data-from="process-1-0" data-to="mail-1-0"><path class="connector" marker-end="url(#arrow-dfd-resident)" d="M637 102 L723 133 L981 133"/><text class="edge-label" x="852" y="124"><tspan x="852" dy="0">Signup verification code or reset email</tspan></text></g>
+<g data-node="actor-1-0" class="node external"><rect x="15" y="61" width="186" height="54" rx="0"/><text class="node-label" x="108" y="92"><tspan x="108" dy="0">Resident</tspan></text></g>
+<g data-node="process-1-0" class="node process"><rect x="415" y="44" width="222" height="88" rx="17"/><text class="node-label" x="526" y="75"><tspan x="526" dy="0">1.0</tspan><tspan x="526" dy="17">Authenticate residents</tspan><tspan x="526" dy="17">and manage profiles</tspan></text></g>
+<g data-node="D1-1-0" class="node store"><path d="M1223 15H981V57H1223Z" class="store-fill"/><path d="M1223 15H981V57H1223" class="store-outline"/><text class="node-label" x="1102" y="40"><tspan x="1102" dy="0">D1 · Accounts and access</tspan></text></g>
+<g data-node="D3-1-0" class="node store"><path d="M1223 67H981V109H1223Z" class="store-fill"/><path d="M1223 67H981V109H1223" class="store-outline"/><text class="node-label" x="1102" y="92"><tspan x="1102" dy="0">D3 · Resident records</tspan></text></g>
+<g data-node="mail-1-0" class="node external"><rect x="981" y="119" width="242" height="42" rx="0"/><text class="node-label" x="1102" y="144"><tspan x="1102" dy="0">Email delivery service</tspan></text></g>
+<path class="row-rule" d="M15 171H1225"/>
+<g data-from="actor-2-0" data-to="process-2-0"><path class="connector" marker-end="url(#arrow-dfd-resident)" d="M201 246 L254.5 246 L415 246"/><text class="edge-label" x="334.75" y="226"><tspan x="334.75" dy="0">Directory and office requests</tspan><tspan x="334.75" dy="14">Optional route origin</tspan></text></g><g data-from="process-2-0" data-to="actor-2-0"><path class="connector" marker-end="url(#arrow-dfd-resident)" d="M415 262 L254.5 262 L201 262"/><text class="edge-label" x="334.75" y="274"><tspan x="334.75" dy="0">Catalog details, office data</tspan><tspan x="334.75" dy="14">and route estimates</tspan></text></g>
+<g data-from="D2-2-0" data-to="process-2-0"><path class="connector" marker-end="url(#arrow-dfd-resident)" d="M981 209 L723 209 L637 240"/><text class="edge-label" x="852" y="225"><tspan x="852" dy="0">Visible catalog, fees, guides, office and schedule data</tspan></text></g>
+<g data-from="D4-2-0" data-to="process-2-0"><path class="connector" marker-end="url(#arrow-dfd-resident)" d="M981 261 L723 261 L637 259"/><text class="edge-label" x="852" y="277"><tspan x="852" dy="0">Confirmation records for public summaries</tspan></text></g>
+<g data-from="process-2-0" data-to="maps-2-0"><path class="connector" marker-end="url(#arrow-dfd-resident)" d="M637 268 L723 299 L981 299"/><text class="edge-label" x="852" y="290"><tspan x="852" dy="0">Map requests or route coordinates</tspan></text></g><g data-from="maps-2-0" data-to="process-2-0"><path class="connector" marker-end="url(#arrow-dfd-resident)" d="M981 313 L723 313 L637 278"/><text class="edge-label" x="852" y="329"><tspan x="852" dy="0">Map content or distance, duration and route shape</tspan></text></g>
+<g data-node="actor-2-0" class="node external"><rect x="15" y="227" width="186" height="54" rx="0"/><text class="node-label" x="108" y="258"><tspan x="108" dy="0">Resident</tspan></text></g>
+<g data-node="process-2-0" class="node process"><rect x="415" y="210" width="222" height="88" rx="17"/><text class="node-label" x="526" y="241"><tspan x="526" dy="0">2.0</tspan><tspan x="526" dy="17">Serve the catalog</tspan><tspan x="526" dy="17">and Office Finder</tspan></text></g>
+<g data-node="D2-2-0" class="node store"><path d="M1223 181H981V223H1223Z" class="store-fill"/><path d="M1223 181H981V223H1223" class="store-outline"/><text class="node-label" x="1102" y="206"><tspan x="1102" dy="0">D2 · Catalog and offices</tspan></text></g>
+<g data-node="D4-2-0" class="node store"><path d="M1223 233H981V275H1223Z" class="store-fill"/><path d="M1223 233H981V275H1223" class="store-outline"/><text class="node-label" x="1102" y="258"><tspan x="1102" dy="0">D4 · Verification and audit</tspan></text></g>
+<g data-node="maps-2-0" class="node external"><rect x="981" y="285" width="242" height="42" rx="0"/><text class="node-label" x="1102" y="310"><tspan x="1102" dy="0">Google Maps Platform</tspan></text></g>
+<path class="row-rule" d="M15 337H1225"/>
+<g data-from="actor-3-0" data-to="process-3-0"><path class="connector" marker-end="url(#arrow-dfd-resident)" d="M201 412 L254.5 412 L415 412"/><text class="edge-label" x="334.75" y="392"><tspan x="334.75" dy="0">Owned ID and document choices</tspan><tspan x="334.75" dy="14">Checklist preparation updates</tspan></text></g><g data-from="process-3-0" data-to="actor-3-0"><path class="connector" marker-end="url(#arrow-dfd-resident)" d="M415 428 L254.5 428 L201 428"/><text class="edge-label" x="334.75" y="440"><tspan x="334.75" dy="0">Saved inventory</tspan><tspan x="334.75" dy="14">and preparation status</tspan></text></g>
+<g data-from="D2-3-0" data-to="process-3-0"><path class="connector" marker-end="url(#arrow-dfd-resident)" d="M981 401 L723 401 L637 415.5"/><text class="edge-label" x="852" y="417"><tspan x="852" dy="0">Catalog items and requirement item definitions</tspan></text></g>
+<g data-from="process-3-0" data-to="D3-3-0"><path class="connector" marker-end="url(#arrow-dfd-resident)" d="M637 424.5 L723 439 L981 439"/><text class="edge-label" x="852" y="430"><tspan x="852" dy="0">Inventory and preparation updates</tspan></text></g><g data-from="D3-3-0" data-to="process-3-0"><path class="connector" marker-end="url(#arrow-dfd-resident)" d="M981 453 L723 453 L637 434.5"/><text class="edge-label" x="852" y="469"><tspan x="852" dy="0">Owned items and saved preparation flags</tspan></text></g>
+<g data-node="actor-3-0" class="node external"><rect x="15" y="393" width="186" height="54" rx="0"/><text class="node-label" x="108" y="424"><tspan x="108" dy="0">Resident</tspan></text></g>
+<g data-node="process-3-0" class="node process"><rect x="415" y="376" width="222" height="88" rx="17"/><text class="node-label" x="526" y="407"><tspan x="526" dy="0">3.0</tspan><tspan x="526" dy="17">Manage inventory</tspan><tspan x="526" dy="17">and preparations</tspan></text></g>
+<g data-node="D2-3-0" class="node store"><path d="M1223 373H981V415H1223Z" class="store-fill"/><path d="M1223 373H981V415H1223" class="store-outline"/><text class="node-label" x="1102" y="398"><tspan x="1102" dy="0">D2 · Catalog and offices</tspan></text></g>
+<g data-node="D3-3-0" class="node store"><path d="M1223 425H981V467H1223Z" class="store-fill"/><path d="M1223 425H981V467H1223" class="store-outline"/><text class="node-label" x="1102" y="450"><tspan x="1102" dy="0">D3 · Resident records</tspan></text></g>
+<path class="row-rule" d="M15 503H1225"/>
+<g data-from="actor-4-0" data-to="process-4-0"><path class="connector" marker-end="url(#arrow-dfd-resident)" d="M201 578 L254.5 578 L415 578"/><text class="edge-label" x="334.75" y="558"><tspan x="334.75" dy="0">Targets, resolution choices</tspan><tspan x="334.75" dy="14">and progress updates</tspan></text></g><g data-from="process-4-0" data-to="actor-4-0"><path class="connector" marker-end="url(#arrow-dfd-resident)" d="M415 594 L254.5 594 L201 594"/><text class="edge-label" x="334.75" y="606"><tspan x="334.75" dy="0">Suggested order, options</tspan><tspan x="334.75" dy="14">and saved journey progress</tspan></text></g>
+<g data-from="D1-4-0" data-to="process-4-0"><path class="connector" marker-end="url(#arrow-dfd-resident)" d="M981 541 L723 541 L637 572"/><text class="edge-label" x="852" y="557"><tspan x="852" dy="0">Resident profile used for planning</tspan></text></g>
+<g data-from="D2-4-0" data-to="process-4-0"><path class="connector" marker-end="url(#arrow-dfd-resident)" d="M981 593 L723 593 L637 591"/><text class="edge-label" x="852" y="609"><tspan x="852" dy="0">Catalog availability, prerequisites and request paths</tspan></text></g>
+<g data-from="process-4-0" data-to="D3-4-0"><path class="connector" marker-end="url(#arrow-dfd-resident)" d="M637 600 L723 631 L981 631"/><text class="edge-label" x="852" y="622"><tspan x="852" dy="0">Saved selections, plans, progress and acquired items</tspan></text></g><g data-from="D3-4-0" data-to="process-4-0"><path class="connector" marker-end="url(#arrow-dfd-resident)" d="M981 645 L723 645 L637 610"/><text class="edge-label" x="852" y="661"><tspan x="852" dy="0">Inventory, choices, preparation and journey records</tspan></text></g>
+<g data-node="actor-4-0" class="node external"><rect x="15" y="559" width="186" height="54" rx="0"/><text class="node-label" x="108" y="590"><tspan x="108" dy="0">Resident</tspan></text></g>
+<g data-node="process-4-0" class="node process"><rect x="415" y="542" width="222" height="88" rx="17"/><text class="node-label" x="526" y="573"><tspan x="526" dy="0">4.0</tspan><tspan x="526" dy="17">Plan and track</tspan><tspan x="526" dy="17">resident journeys</tspan></text></g>
+<g data-node="D1-4-0" class="node store"><path d="M1223 513H981V555H1223Z" class="store-fill"/><path d="M1223 513H981V555H1223" class="store-outline"/><text class="node-label" x="1102" y="538"><tspan x="1102" dy="0">D1 · Accounts and access</tspan></text></g>
+<g data-node="D2-4-0" class="node store"><path d="M1223 565H981V607H1223Z" class="store-fill"/><path d="M1223 565H981V607H1223" class="store-outline"/><text class="node-label" x="1102" y="590"><tspan x="1102" dy="0">D2 · Catalog and offices</tspan></text></g>
+<g data-node="D3-4-0" class="node store"><path d="M1223 617H981V659H1223Z" class="store-fill"/><path d="M1223 617H981V659H1223" class="store-outline"/><text class="node-label" x="1102" y="642"><tspan x="1102" dy="0">D3 · Resident records</tspan></text></g>
+</svg></div>
+<ul class="notes"><li>The data stores group related server tables. Local offline copies are described in the resident flowchart.</li><li>A route estimate is optional and depends on location access and server configuration. The backend uses the route origin for the request.</li></ul>
+</section>
+<section class="figure" id="dfd-cms">
+<h2>Data flow diagram · Level 1 CMS processes</h2>
+<p class="caption">Processes 5.0–7.0 handle staff access, catalog maintenance, and evidence review. D1, D2, and D4 are shared with the resident processes.</p>
+<div class="canvas" tabindex="0" aria-label="Scrollable diagram"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 510" role="img" aria-labelledby="label-dfd-cms">
+<title id="label-dfd-cms">Data flow diagram · Level 1 CMS processes</title>
+<defs><marker id="arrow-dfd-cms" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#435a6b"/></marker></defs>
+
+<g data-from="actor-5-0" data-to="process-5-0"><path class="connector" marker-end="url(#arrow-dfd-cms)" d="M201 80 L254.5 80 L415 80"/><text class="edge-label" x="334.75" y="60"><tspan x="334.75" dy="0">Username and password</tspan><tspan x="334.75" dy="14">Staff account actions</tspan></text></g><g data-from="process-5-0" data-to="actor-5-0"><path class="connector" marker-end="url(#arrow-dfd-cms)" d="M415 96 L254.5 96 L201 96"/><text class="edge-label" x="334.75" y="108"><tspan x="334.75" dy="0">Session or access result</tspan><tspan x="334.75" dy="14">Account list and status</tspan></text></g>
+<g data-from="process-5-0" data-to="D1-5-0"><path class="connector" marker-end="url(#arrow-dfd-cms)" d="M637 73.5 L723 55 L981 55"/><text class="edge-label" x="852" y="46"><tspan x="852" dy="0">Session and authorized staff account changes</tspan></text></g><g data-from="D1-5-0" data-to="process-5-0"><path class="connector" marker-end="url(#arrow-dfd-cms)" d="M981 69 L723 69 L637 83.5"/><text class="edge-label" x="852" y="85"><tspan x="852" dy="0">CMS roles, account records and sessions</tspan></text></g>
+<g data-from="process-5-0" data-to="D4-5-0"><path class="connector" marker-end="url(#arrow-dfd-cms)" d="M637 92.5 L723 107 L981 107"/><text class="edge-label" x="852" y="98"><tspan x="852" dy="0">Audited staff account changes</tspan></text></g>
+<g data-node="actor-5-0" class="node external"><rect x="15" y="61" width="186" height="54" rx="0"/><text class="node-label" x="108" y="83.5"><tspan x="108" dy="0">CMS staff</tspan><tspan x="108" dy="17">Researcher / Super Admin</tspan></text></g>
+<g data-node="process-5-0" class="node process"><rect x="415" y="44" width="222" height="88" rx="17"/><text class="node-label" x="526" y="75"><tspan x="526" dy="0">5.0</tspan><tspan x="526" dy="17">Authenticate staff</tspan><tspan x="526" dy="17">and administer accounts</tspan></text></g>
+<g data-node="D1-5-0" class="node store"><path d="M1223 41H981V83H1223Z" class="store-fill"/><path d="M1223 41H981V83H1223" class="store-outline"/><text class="node-label" x="1102" y="66"><tspan x="1102" dy="0">D1 · Accounts and access</tspan></text></g>
+<g data-node="D4-5-0" class="node store"><path d="M1223 93H981V135H1223Z" class="store-fill"/><path d="M1223 93H981V135H1223" class="store-outline"/><text class="node-label" x="1102" y="118"><tspan x="1102" dy="0">D4 · Verification and audit</tspan></text></g>
+<path class="row-rule" d="M15 171H1225"/>
+<g data-from="actor-6-0" data-to="process-6-0"><path class="connector" marker-end="url(#arrow-dfd-cms)" d="M201 246 L254.5 246 L415 246"/><text class="edge-label" x="334.75" y="226"><tspan x="334.75" dy="0">ID, document, agency or office edits</tspan><tspan x="334.75" dy="14">Visibility and review actions</tspan></text></g><g data-from="process-6-0" data-to="actor-6-0"><path class="connector" marker-end="url(#arrow-dfd-cms)" d="M415 262 L254.5 262 L201 262"/><text class="edge-label" x="334.75" y="274"><tspan x="334.75" dy="0">Catalog records</tspan><tspan x="334.75" dy="14">and save or validation status</tspan></text></g>
+<g data-from="process-6-0" data-to="D2-6-0"><path class="connector" marker-end="url(#arrow-dfd-cms)" d="M637 230 L723 195 L981 195"/><text class="edge-label" x="852" y="186"><tspan x="852" dy="0">Authorized catalog, schedule and visibility updates</tspan></text></g><g data-from="D2-6-0" data-to="process-6-0"><path class="connector" marker-end="url(#arrow-dfd-cms)" d="M981 209 L723 209 L637 240"/><text class="edge-label" x="852" y="225"><tspan x="852" dy="0">Current catalog, agency and office records</tspan></text></g>
+<g data-from="process-6-0" data-to="D4-6-0"><path class="connector" marker-end="url(#arrow-dfd-cms)" d="M637 249 L723 247 L981 247"/><text class="edge-label" x="852" y="238"><tspan x="852" dy="0">Audited content changes</tspan></text></g>
+<g data-from="process-6-0" data-to="maps-6-0"><path class="connector" marker-end="url(#arrow-dfd-cms)" d="M637 268 L723 299 L981 299"/><text class="edge-label" x="852" y="290"><tspan x="852" dy="0">Office name and address for location lookup</tspan></text></g><g data-from="maps-6-0" data-to="process-6-0"><path class="connector" marker-end="url(#arrow-dfd-cms)" d="M981 313 L723 313 L637 278"/><text class="edge-label" x="852" y="329"><tspan x="852" dy="0">Location match, coordinates and Place ID</tspan></text></g>
+<g data-node="actor-6-0" class="node external"><rect x="15" y="227" width="186" height="54" rx="0"/><text class="node-label" x="108" y="249.5"><tspan x="108" dy="0">CMS staff</tspan><tspan x="108" dy="17">Researcher / Super Admin</tspan></text></g>
+<g data-node="process-6-0" class="node process"><rect x="415" y="210" width="222" height="88" rx="17"/><text class="node-label" x="526" y="241"><tspan x="526" dy="0">6.0</tspan><tspan x="526" dy="17">Maintain catalog</tspan><tspan x="526" dy="17">and office data</tspan></text></g>
+<g data-node="D2-6-0" class="node store"><path d="M1223 181H981V223H1223Z" class="store-fill"/><path d="M1223 181H981V223H1223" class="store-outline"/><text class="node-label" x="1102" y="206"><tspan x="1102" dy="0">D2 · Catalog and offices</tspan></text></g>
+<g data-node="D4-6-0" class="node store"><path d="M1223 233H981V275H1223Z" class="store-fill"/><path d="M1223 233H981V275H1223" class="store-outline"/><text class="node-label" x="1102" y="258"><tspan x="1102" dy="0">D4 · Verification and audit</tspan></text></g>
+<g data-node="maps-6-0" class="node external"><rect x="981" y="285" width="242" height="42" rx="0"/><text class="node-label" x="1102" y="310"><tspan x="1102" dy="0">Google Maps Platform</tspan></text></g>
+<path class="row-rule" d="M15 337H1225"/>
+<g data-from="actor-7-0" data-to="process-7-0"><path class="connector" marker-end="url(#arrow-dfd-cms)" d="M201 412 L254.5 412 L415 412"/><text class="edge-label" x="334.75" y="392"><tspan x="334.75" dy="0">Evidence or review actions</tspan><tspan x="334.75" dy="14">Audit-log requests</tspan></text></g><g data-from="process-7-0" data-to="actor-7-0"><path class="connector" marker-end="url(#arrow-dfd-cms)" d="M415 428 L254.5 428 L201 428"/><text class="edge-label" x="334.75" y="440"><tspan x="334.75" dy="0">Review status, evidence summary</tspan><tspan x="334.75" dy="14">and authorized audit history</tspan></text></g>
+<g data-from="process-7-0" data-to="D2-7-0"><path class="connector" marker-end="url(#arrow-dfd-cms)" d="M637 405.5 L723 387 L981 387"/><text class="edge-label" x="852" y="378"><tspan x="852" dy="0">Catalog validation status</tspan></text></g><g data-from="D2-7-0" data-to="process-7-0"><path class="connector" marker-end="url(#arrow-dfd-cms)" d="M981 401 L723 401 L637 415.5"/><text class="edge-label" x="852" y="417"><tspan x="852" dy="0">Catalog details and request paths</tspan></text></g>
+<g data-from="process-7-0" data-to="D4-7-0"><path class="connector" marker-end="url(#arrow-dfd-cms)" d="M637 424.5 L723 439 L981 439"/><text class="edge-label" x="852" y="430"><tspan x="852" dy="0">Evidence, review state and audit entries</tspan></text></g><g data-from="D4-7-0" data-to="process-7-0"><path class="connector" marker-end="url(#arrow-dfd-cms)" d="M981 453 L723 453 L637 434.5"/><text class="edge-label" x="852" y="469"><tspan x="852" dy="0">Evidence history and audited changes</tspan></text></g>
+<g data-node="actor-7-0" class="node external"><rect x="15" y="393" width="186" height="54" rx="0"/><text class="node-label" x="108" y="415.5"><tspan x="108" dy="0">CMS staff</tspan><tspan x="108" dy="17">Researcher / Super Admin</tspan></text></g>
+<g data-node="process-7-0" class="node process"><rect x="415" y="376" width="222" height="88" rx="17"/><text class="node-label" x="526" y="407"><tspan x="526" dy="0">7.0</tspan><tspan x="526" dy="17">Review agency evidence</tspan><tspan x="526" dy="17">and view audit records</tspan></text></g>
+<g data-node="D2-7-0" class="node store"><path d="M1223 373H981V415H1223Z" class="store-fill"/><path d="M1223 373H981V415H1223" class="store-outline"/><text class="node-label" x="1102" y="398"><tspan x="1102" dy="0">D2 · Catalog and offices</tspan></text></g>
+<g data-node="D4-7-0" class="node store"><path d="M1223 425H981V467H1223Z" class="store-fill"/><path d="M1223 425H981V467H1223" class="store-outline"/><text class="node-label" x="1102" y="450"><tspan x="1102" dy="0">D4 · Verification and audit</tspan></text></g>
+</svg></div>
+<ul class="notes"><li>Agency evidence is entered by CMS staff after contact or research. The CMS records the source and review outcome.</li><li>The catalog store includes office schedules and image references. CMS image uploads are stored in Laravel’s configured file storage.</li></ul>
+</section>
+<footer class="reference">
+<p><strong>Data store references</strong> · D1 includes users, access tokens, sessions, signup verification, and password-reset records. D2 includes catalog, agency, office, and related content tables. D3 includes resident inventory, checklist preparations, journeys, selections, completions, and inventory reviews. D4 includes agency verification and CMS audit logs.</p>
+<p><strong>Implementation sources</strong> · Laravel API and CMS routes, resident auth and journey controllers, the roadmap planner, CMS policies and agency verification service, and the Flutter startup, signup, roadmap, and Office Finder code. The <a href="IDireksyon-ERD.html">database ERD</a> lists the individual tables and keys.</p>
+</footer>
+</main>
+</body>
+</html>
