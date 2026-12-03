@@ -2,6 +2,7 @@
 
 use App\Models\Document;
 use App\Models\GovernmentId;
+use App\Models\ResidentJourney;
 use App\Models\User;
 use App\Services\RoadmapPlanner;
 
@@ -91,7 +92,7 @@ it('saves an unanswered required copy and keeps it pending without adding a docu
     $url = '/api/auth/journeys/'.$saved['id'];
     $this->putJson($url.'/completion', [
         'step_identity' => 'government_id:'.$f['target']->id, 'acknowledge_order' => true,
-    ])->assertOk()->assertJsonPath('data.progress_percentage', 67)->assertJsonPath('data.completed_at', null);
+    ])->assertOk()->assertJsonPath('data.progress_percentage', 75)->assertJsonPath('data.completed_at', null);
     $copy = fn (bool $hasCopy) => $this->putJson($url.'/resolution', ['resolution' => [
         'key' => $f['key'], 'way_id' => $f['combo']->id, 'item_id' => $f['items'][0]->id, 'has_required_copy' => $hasCopy,
     ]]);
@@ -116,6 +117,38 @@ it('changes to the passport alternative without retaining unnecessary document t
     expect(array_column($group['preparation_items'], 'name'))->toBe(['Travel evidence'])
         ->and($saved['completed_step_identities'])->toContain('government_id:'.$f['target']->id)
         ->and($saved['progress_percentage'])->toBeLessThan(100);
+});
+
+it('recovers pending decisions from an older owned snapshot after recording receipt', function () {
+    $f = finalFlowFixture();
+    finalFlowChoice($f, ['choose_way' => true, 'way_id' => $f['combo']->id]);
+    $saved = $this->actingAs($f['user'])->postJson('/api/auth/journeys', [
+        'target_government_id_ids' => [$f['target']->id],
+    ])->assertCreated()->json('data');
+    $url = '/api/auth/journeys/'.$saved['id'];
+    $identity = 'government_id:'.$f['target']->id;
+    $this->putJson($url.'/completion', ['step_identity' => $identity, 'acknowledge_order' => true])
+        ->assertOk()->assertJsonPath('data.completed_at', null);
+
+    $journey = ResidentJourney::findOrFail($saved['id']);
+    $legacy = $journey->plan;
+    $legacy['steps'] = array_values(array_filter($legacy['steps'], fn ($step) => $step['type'] !== 'unresolved_requirement'));
+    foreach ($legacy['steps'] as &$step) {
+        if (ResidentJourney::identity($step) === $identity) $step['already_owned'] = true;
+    }
+    unset($step);
+    $journey->update(['plan' => $legacy]);
+    for ($attempt = 0; $attempt < 2; $attempt++) {
+        $restored = $this->putJson($url.'/refresh')->assertOk()->json('data');
+        expect(finalFlowGroup($restored['plan'], $f['key'])['required_count'])->toBe(2)
+            ->and($restored['completed_step_identities'])->toContain($identity)
+            ->and($restored['completed_at'])->toBeNull();
+    }
+    $changed = $this->putJson($url.'/resolution', ['resolution' => [
+        'key' => $f['key'], 'choose_way' => true, 'way_id' => $f['other']->id,
+    ]])->assertOk()->json('data');
+    expect(finalFlowGroup($changed['plan'], $f['key'])['selected_way_id'])->toBe($f['other']->id)
+        ->and($f['user']->ownedGovernmentIds()->pluck('government_ids.id')->all())->toBe([$f['target']->id]);
 });
 
 it('retains applicable document tasks and excludes nonapplicable conditions from preparation', function () {
@@ -167,7 +200,7 @@ it('keeps a missing supporting ID pending through approval and acquisition until
     ]])->assertOk()->json('data');
     expect(finalFlowGroup($confirmed['plan'], $f['key'])['prepared_count'])->toBe(1)
         ->and($confirmed['progress_percentage'])->toBeLessThan(100)
-        ->and($f['user']->ownedGovernmentIds()->count())->toBe(0);
+        ->and($f['user']->ownedGovernmentIds()->pluck('government_ids.id')->all())->toBe([$f['passport']->id]);
 });
 
 it('recommends existing evidence without automatically selecting its alternative', function () {

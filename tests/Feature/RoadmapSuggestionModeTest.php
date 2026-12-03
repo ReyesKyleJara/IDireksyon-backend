@@ -176,7 +176,9 @@ it('starts a new build without reusing a previous supporting choice', function (
     ])->assertOk()->assertJsonPath('data.saved_choices', []);
     expect(DB::table('resident_journey_resolutions')->where('user_id', $resident->id)->count())->toBe(0);
     $fresh = $planner->build($resident, [$target->id]);
-    expect(modeStep($fresh)['kind'])->toBe('requirement')
+    expect($fresh['saved_choices'])->toBe([])
+        ->and(modeStep($fresh))->toBeNull()
+        ->and($fresh['steps'][0]['confirmed_preparation'][0]['preparation_status'])->toBe('satisfied')
         ->and(array_column($fresh['steps'], 'name'))->not->toContain('Supporting paper');
 });
 
@@ -200,7 +202,7 @@ it('warns about suggested order without blocking what the resident confirms', fu
     $this->putJson($path.'/completion', ['step_identity' => 'government_id:'.$target->id, 'acknowledge_order' => true])
         ->assertOk()->assertJsonPath('data.completed_steps', 1)->assertJsonPath('data.completed_at', null);
     $this->assertDatabaseCount('resident_documents', 0);
-    $this->assertDatabaseCount('resident_government_ids', 0);
+    expect($user->ownedGovernmentIds()->pluck('government_ids.id')->all())->toBe([$target->id]);
 });
 
 it('undoes a completion without touching other steps or Inventory', function () {

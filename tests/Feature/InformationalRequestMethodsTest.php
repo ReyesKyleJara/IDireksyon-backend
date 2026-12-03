@@ -50,8 +50,9 @@ it('keeps methods out of generation readiness confirmation and completion', func
     $this->putJson($path, ['step_identity' => 'government_id:'.$general->id])->assertOk()->assertJsonPath('data.progress_percentage', 50);
     $this->putJson($path, ['step_identity' => $identity])->assertOk()->assertJsonPath('data.progress_percentage', 100);
     expect($target->fresh()->requirementSets()->with('groups.items')->get()->toJson())->toBe($snapshot);
-    $this->assertDatabaseCount('resident_government_ids', 0);
-    $this->assertDatabaseCount('resident_documents', 0);
+    expect($resident->ownedGovernmentIds()->pluck('government_ids.id')->sort()->values()->all())
+        ->toBe(collect([$general->id, ...$ids])->sort()->values()->all());
+    expect($resident->ownedDocuments()->pluck('documents.id')->all())->toBe($docs);
     $this->assertDatabaseCount('resident_journey_resolutions', 0);
 })->with([[Document::class], [GovernmentId::class]]);
 

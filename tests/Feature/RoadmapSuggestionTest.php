@@ -96,7 +96,7 @@ it('prioritizes accepted acquisitions using owned or planned evidence before a f
     if ($owned) {
         expect($options[0]['recommendation_reasons'])->toContain('Uses documents you already have');
     } else {
-        expect(implode(' ', $options[0]['recommendation_reasons']))->toContain('Roadmap');
+        expect(implode(' ', $options[0]['recommendation_reasons']))->toContain('Journey');
     }
     expect(array_column($plan['steps'], 'name'))->not->toContain('Practical accepted ID')->not->toContain('Additional ID')
         ->and(suggestionSnapshot())->toBe($before)

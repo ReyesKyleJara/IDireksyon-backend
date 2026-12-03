@@ -155,6 +155,7 @@ class ResidentJourneyController extends Controller
             'step_identity' => ['required', 'string', 'max:255'],
             'completed' => ['sometimes', 'boolean'],
             'acknowledge_order' => ['sometimes', 'boolean'],
+            'add_to_inventory' => ['sometimes', 'boolean'],
             'user_id' => ['prohibited'],
         ]);
 
@@ -201,10 +202,10 @@ class ResidentJourneyController extends Controller
                 }
             }
 
-            // Completion of an acquisition milestone records the item in Inventory.
-            // Guide steps alone and informational/manual preparation never do so.
+            // New clients ask separately whether to save received evidence.
+            // Omitted values retain compatibility with older app versions.
             $inventoryUpdated = false;
-            if (in_array($parent, $add, true) && ! in_array($parent, $completed, true) && in_array($step['type'] ?? null, ['government_id', 'document'], true)) {
+            if (($data['add_to_inventory'] ?? true) && in_array($parent, $add, true) && ! in_array($parent, $completed, true) && in_array($step['type'] ?? null, ['government_id', 'document'], true)) {
                 $id = $step['id'] ?? null;
                 $model = $step['type'] === 'government_id' ? \App\Models\GovernmentId::class : \App\Models\Document::class;
                 if (is_int($id) && $model::whereKey($id)->exists()) {

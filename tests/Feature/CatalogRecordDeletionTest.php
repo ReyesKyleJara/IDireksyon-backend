@@ -168,7 +168,9 @@ it('blocks deletion without changing inventories or explicit preparation choices
     $prepared = fn ($user) => DB::table('resident_id_preparations')->where('user_id', $user->id)->value('prepared');
     expect($prepared($owned))->toBeNull()->and((bool) $prepared($changedMind))->toBeFalse()->and($prepared($unrelated))->toBeNull();
     $this->actingAs($owned)->getJson('/api/auth/requirement-preparation/government_id/'.$owner->id)->assertOk()
-        ->assertJsonPath('data.items', []);
+        ->assertJsonPath('data.items', [['item_id' => $item->id, 'prepared' => true]]);
+    $this->actingAs($changedMind)->getJson('/api/auth/requirement-preparation/government_id/'.$owner->id)->assertOk()
+        ->assertJsonPath('data.items', [['item_id' => $item->id, 'prepared' => false]]);
 });
 
 it('logs each affected record without changing its research timestamp', function () {

@@ -168,7 +168,7 @@ class JourneyRequirements
                     if ($isConfirmed) {
                         $distinct = $identity ?? ($generic && $evidence !== 'any_valid_id' ? $evidence : null) ?? $confirmationKey;
                         $confirmed[$distinct] = ($confirmed[$distinct] ?? false) || $attested;
-                        if ($acquired && ! $alreadyOwned) {
+                        if ($plannedIdentity !== null) {
                             $confirmedAcquisitions[$identity] = $catalog[$identity];
                         }
                     }
@@ -215,7 +215,7 @@ class JourneyRequirements
                     $entry['planned_dependencies'] = array_keys($planned + $confirmedAcquisitions);
                     $entry['confirmed_acquisitions'] = array_keys($confirmedAcquisitions);
                     foreach ($planned + $confirmedAcquisitions as $identity => $record) {
-                        if (! isset($owned[$identity])) {
+                        if (! isset($owned[$identity]) || in_array($identity, $saved['items'] ?? [], true)) {
                             $rows[] = $this->linked($identity, $record['name']);
                         }
                     }

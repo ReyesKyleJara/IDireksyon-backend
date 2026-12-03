@@ -36,6 +36,9 @@ it('keeps informational linked items usable in Inventory and represents missing 
         ->and($reference->fresh()->include_in_smart_sequencing)->toBeTrue();
     $this->getJson('/api/government-ids/'.$owner->id)->assertOk()->assertSee('Professional credential');
     $this->getJson('/api/auth/inventory')->assertOk()->assertSee('Professional credential');
+    $planner->build($resident, [$owner->id], [], [
+        'key' => $pending['resolution_key'], 'item_id' => $item->id, 'unconfirm' => true,
+    ]);
     $resident->ownedGovernmentIds()->detach(); $resident->ownedDocuments()->detach();
     $reference->update(['guidance_mode' => 'guided']);
     $plan = $planner->build($resident, [$owner->id]);

@@ -149,6 +149,48 @@ class ResidentJourney extends Model
         return [max(1, $current['required_count'] ?? 1), $current['prepared_count'] ?? 0];
     }
 
+    /** Equal weight for the same major sections shown in the journey UI. */
+    private static function sectionPercentage(array $plan, array $completed): int
+    {
+        $targets = [
+            ...array_map(fn ($id) => 'government_id:'.$id, $plan['target_government_id_ids'] ?? []),
+            ...array_map(fn ($id) => 'document:'.$id, $plan['target_document_ids'] ?? []),
+        ];
+        $applications = array_filter($plan['steps'], fn ($step) =>
+            $step['type'] !== 'unresolved_requirement' && ! ($step['already_owned'] ?? false));
+        $applicationKeys = array_map(self::identity(...), $applications);
+        $sections = [];
+        $addPreparation = function (array $group, ?string $owner) use (&$sections, $targets, $applicationKeys, $completed): void {
+            $key = in_array($owner, $targets, true) || ! in_array($owner, $applicationKeys, true)
+                ? 'preparation' : 'application:'.$owner;
+            $sections[$key] ??= [0, 0];
+            [$required, $prepared] = self::preparationCounts($group, $completed);
+            $sections[$key][0] += $required;
+            $sections[$key][1] += min($required, max(0, $prepared));
+        };
+        foreach ($applications as $step) {
+            $key = 'application:'.self::identity($step);
+            $guides = self::guideIdentities($step);
+            $sections[$key] = self::actionable($step)
+                ? [1 + count($guides), (int) in_array(self::identity($step), $completed, true) + count(array_intersect($guides, $completed))]
+                : [1, 0];
+        }
+        foreach ($plan['steps'] as $step) {
+            if ($step['type'] === 'unresolved_requirement') {
+                $owner = $step['owner_key'] ?? implode(':', array_slice(explode(':', $step['resolution_key'] ?? ''), 0, 2));
+                $addPreparation($step, $owner);
+            } elseif (! ($step['already_owned'] ?? false)) {
+                foreach ($step['confirmed_preparation'] ?? [] as $group) {
+                    $addPreparation($group, self::identity($step));
+                }
+            }
+        }
+        if ($sections === []) return 0;
+        $fractions = array_map(fn ($counts) => $counts[0] ? $counts[1] / $counts[0] : 1, $sections);
+
+        return (int) round(100 * array_sum($fractions) / count($fractions));
+    }
+
     public function present(): array
     {
         $completed = DB::table('resident_journey_completions')
@@ -227,6 +269,9 @@ class ResidentJourney extends Model
             unset($owner);
         }
         $percentage = $total ? (int) round(100 * $count / $total) : 0;
+        if (($plan['journey_version'] ?? 0) >= 3) {
+            $percentage = self::sectionPercentage($plan, $completed);
+        }
         if ($count < $total) {
             $percentage = min(99, $percentage);
         }

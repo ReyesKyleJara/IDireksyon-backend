@@ -37,8 +37,11 @@ class RoadmapPlanner
             $saved = DB::table('resident_journey_resolutions')->where('user_id', $resident->id)->where('journey_key', $journeyKey)->value('selections');
             $selections = $saved ? json_decode($saved, true, 512, JSON_THROW_ON_ERROR) : ['paths' => [], 'groups' => []];
             if ($journey) {
-                $acquisitions = collect($journey->plan['steps'])->filter(fn ($step) => $step['type'] !== 'unresolved_requirement'
-                    && ResidentJourney::actionable($step))->map(ResidentJourney::identity(...))->all();
+                // Older refreshed plans may already label a received target as
+                // owned. Its recorded receipt still belongs to this journey.
+                $acquisitions = collect($journey->plan['steps'])->filter(fn ($step) =>
+                    in_array($step['type'], ['government_id', 'document'], true))
+                    ->map(ResidentJourney::identity(...))->all();
                 $selections['_completed_acquisitions'] = array_fill_keys(DB::table('resident_journey_completions')
                     ->where('resident_journey_id', $journey->id)->whereIn('step_identity', $acquisitions)
                     ->pluck('step_identity')->all(), true);
@@ -477,7 +480,8 @@ class RoadmapPlanner
 
             // A selected item the resident already holds is shown as owned, not
             // acquired, so it adds no step and pulls in none of its requirements.
-            if (isset($selected[$key], $owned[$key])) {
+            if (isset($selected[$key], $owned[$key])
+                && ! isset($selections['_completed_acquisitions'][$key])) {
                 $nodes[$key] = [
                     ...$record,
                     'selected' => true,

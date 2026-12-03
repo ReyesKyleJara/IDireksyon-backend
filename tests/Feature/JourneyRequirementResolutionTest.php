@@ -702,7 +702,7 @@ it('keeps shared requestable copies scoped to each application', function () {
 
 
 
-it('requires a qualification after an acquisition and reopens it when the milestone is undone', function () {
+it('requires acquisition qualification and preserves owned evidence when its milestone is undone', function () {
     $resident = User::factory()->create();
     $target = GovernmentId::create(['name' => 'Qualified target']);
     $evidence = GovernmentId::create(['name' => 'Photo ID']);
@@ -726,9 +726,9 @@ it('requires a qualification after an acquisition and reopens it when the milest
         ->and(journeyApplications($saved['plan']))->toBe(['Photo ID', 'Qualified target']);
     $saved = $this->putJson($url.'/completion', [...$milestone, 'completed' => false])->assertOk()->json('data');
     $owner = collect($saved['plan']['steps'])->firstWhere('name', 'Qualified target');
-    expect($saved['progress_percentage'])->toBe(0)
-        ->and($owner['confirmed_preparation'][0]['preparation_status'])->toBe('pending')
-        ->and($resident->ownedGovernmentIds()->count())->toBe(0);
+    expect($saved['progress_percentage'])->toBe(33)
+        ->and($owner['confirmed_preparation'][0]['preparation_status'])->toBe('planned')
+        ->and($resident->ownedGovernmentIds()->pluck('government_ids.id')->all())->toBe([$evidence->id]);
 });
 
 it('combines confirmed Inventory and approved acquisition within a Choose N way', function () {
