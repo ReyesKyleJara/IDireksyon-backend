@@ -3,7 +3,7 @@
 @section('content')
 @php($contact = config('services.idireksyon.contact_email'))
 <h1>Terms of Service</h1>
-<p class="updated">Last updated: November 9, 2026</p>
+<p class="updated">Last updated: December 3, 2026</p>
 
 <p class="notice"><strong>A guide, not a government service.</strong> Official government agencies remain the authority on ID requirements and applications.</p>
 
@@ -13,7 +13,7 @@
 <p>IDireksyon is an independent academic project developed by GeoBytes. It helps you understand Philippine government ID requirements, keep track of the IDs and documents you have, plan which ones to prepare, and find relevant offices.</p>
 
 <h2>Informational guidance only</h2>
-<p>Everything in the app is for information and preparation. Roadmaps and suggestions are based on what you enter and are meant to help you get ready. They are not official advice or a decision about your application.</p>
+<p>Everything in the app is for information and preparation. ID journeys and suggestions are based on what you enter and are meant to help you get ready. They are not official advice or a decision about your application.</p>
 
 <h2>Not an official government service</h2>
 <p>IDireksyon is not affiliated with, endorsed by, or operated by any government agency. The app does not:</p>
@@ -58,6 +58,8 @@
 
 <h2>Availability</h2>
 <p>Some features need an internet connection. As an academic project, IDireksyon may go through testing, maintenance, or changes, and some functions may not always be available.</p>
+
+<p>Previously loaded information may be available offline. Some preparation changes are stored on your device until they can be synced. Signing out before synchronization removes those pending changes.</p>
 
 <h2>Changes to these terms</h2>
 <p>These terms may be updated as the app changes. The date at the top shows the latest version.</p>
